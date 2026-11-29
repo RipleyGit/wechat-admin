@@ -179,6 +179,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/console'
+import { session } from '@/lib/session'
 
 const list = ref([])
 const total = ref(0)
@@ -189,7 +190,8 @@ const params = reactive({ page: 1, limit: 10, topic: '', enabled: '' })
 async function load() {
   loading.value = true
   try {
-    const r = await api.mqttSubscriptions(params)
+    // 只看当前选中公众号下的订阅；没选公众号时传空字符串，后端会退化成不筛选appid
+    const r = await api.mqttSubscriptions({ ...params, appid: session.account?.appid || '' })
     list.value = r.data.list
     total.value = r.data.totalCount
   } finally {
@@ -276,6 +278,10 @@ async function save() {
     ElMessage.error('topic 不能为空')
     return
   }
+  if (!session.account?.appid) {
+    ElMessage.error('未选中公众号，请先在顶部切换一个公众号')
+    return
+  }
   if (form.forward.configured && !(form.forward.targetOpenids || []).length) {
     ElMessage.error('配了转发就要选至少一个目标用户')
     return
@@ -283,6 +289,8 @@ async function save() {
 
   const payload = {
     id: form.id || undefined,
+    // appid 固定取当前选中的公众号（页面本身不提供选择），不是用户填的
+    appid: session.account?.appid || '',
     topic: form.topic.trim(),
     qos: form.qos,
     alias: form.alias || '',
