@@ -112,6 +112,20 @@ wx:
   client-token:
     private-jwk: ${WX_CLIENT_TOKEN_PRIVATE_JWK:}
 
+# MQTT 客户端（连 Mosquitto broker）。
+# broker-url / 账号密码从 Nacos wechat-admin.yml 拉取；密码走环境变量注入。
+# 详细说明见 .docs/mqtt-message-queue.md。
+mqtt:
+  enabled: ${MQTT_ENABLED:true}
+  broker-url: ${MQTT_BROKER_URL:wss://mqtt.bleem.site:443}
+  client-id-prefix: ${MQTT_CLIENT_ID_PREFIX:wechat-admin}
+  username: ${MQTT_USERNAME:}
+  password: ${MQTT_PASSWORD:}
+  keep-alive: ${MQTT_KEEP_ALIVE:60}
+  connect-timeout: ${MQTT_CONNECT_TIMEOUT:30}
+  auto-reconnect: ${MQTT_AUTO_RECONNECT:true}
+  clean-session: ${MQTT_CLEAN_SESSION:true}
+
 deploy:
   webhook:
     appid: ${DEPLOY_WEBHOOK_APPID:wxfd938c6a7ced4eab}

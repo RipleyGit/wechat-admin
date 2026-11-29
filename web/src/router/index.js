@@ -26,6 +26,7 @@ const router = createRouter({
         { path: 'qrcodes', name: 'qrcodes', component: () => import('@/views/QrcodesView.vue') },
         { path: 'notify', name: 'notify', component: () => import('@/views/NotifyView.vue') },
         { path: 'clientuserauth', name: 'clientuserauth', component: () => import('@/views/ClientUserAuthView.vue') },
+        { path: 'mqtt', name: 'mqtt', component: () => import('@/views/MqttView.vue') },
       ],
     },
   ],

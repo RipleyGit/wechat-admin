@@ -28,7 +28,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowDown, BellFilled, Cellphone, ChatDotRound, ChatLineRound, Grid, Picture, Promotion, PriceTag, Tickets, User, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, BellFilled, Cellphone, ChatDotRound, ChatLineRound, Connection, Grid, Picture, Promotion, PriceTag, Tickets, User, UserFilled } from '@element-plus/icons-vue'
 import { api } from '@/api/console'
 import { session } from '@/lib/session'
 
@@ -52,6 +52,8 @@ const nav = [
   // 用户应用管理按 (user_type, user_id, client_code) 归档，和上面这些跟着 appid
   // cookie 走的页面不是一回事，切换公众号不会改变这个页面的数据
   { label: '用户应用管理', to: '/clientuserauth', icon: Cellphone },
+  // MQTT 订阅与 appid cookie 无关，同上
+  { label: 'MQTT 消息队列', to: '/mqtt', icon: Connection },
 ]
 
 /**

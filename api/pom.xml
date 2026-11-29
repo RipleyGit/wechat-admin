@@ -111,6 +111,13 @@
 			<artifactId>nimbus-jose-jwt</artifactId>
 			<version>9.37.3</version>
 		</dependency>
+		<!-- MQTT 客户端（Mosquitto over wss）。v3 线最后一个稳定版，JDK 8 可用，
+		     原生支持 WebSocket + TLS。方案见 .docs/mqtt-message-queue.md -->
+		<dependency>
+			<groupId>org.eclipse.paho</groupId>
+			<artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+			<version>1.2.5</version>
+		</dependency>
 		<dependency>
 			<groupId>com.github.axet</groupId>
 			<artifactId>kaptcha</artifactId>

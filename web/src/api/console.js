@@ -57,4 +57,17 @@ export const api = {
   saveClientUserAuth: (data) => http.post('/manage/sysClientUserAuth/save', data),
   updateClientUserAuth: (data) => http.put('/manage/sysClientUserAuth/update', data),
   deleteClientUserAuths: (ids) => http.delete('/manage/sysClientUserAuth/delete', { data: ids }),
+
+  // MQTT 消息队列。update 是 PUT、delete 是 DELETE，同上
+  mqttSubscriptions: (params) => http.get('/manage/mqtt/list', { params }),
+  mqttForward: (id) => http.get(`/manage/mqtt/forward/${id}`),
+  saveMqttSubscription: (data) => http.post('/manage/mqtt/save', data),
+  updateMqttSubscription: (data) => http.put('/manage/mqtt/update', data),
+  deleteMqttSubscriptions: (ids) => http.delete('/manage/mqtt/delete', { data: ids }),
+  searchFans: (keyword) => http.get('/manage/mqtt/searchFans', { params: { keyword } }),
+  mqttSseTicket: () => http.post('/manage/mqtt/sseTicket'),
+  publishMqtt: (data) => http.post('/manage/mqtt/publish', data),
+  // SSE 端点不在 /manage/** 下（EventSource 不支持自定义 header，走一次性 ticket），
+  // 拼绝对地址用，和 http 实例的 baseURL 保持一致
+  mqttSseOrigin: () => import.meta.env.VITE_API_ORIGIN || '/wx',
 }
