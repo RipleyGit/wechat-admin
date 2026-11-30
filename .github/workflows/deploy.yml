@@ -16,6 +16,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # 发布滚动 Release 需要写权限；PR 上该步骤被 if 跳过，只读不影响
+    permissions:
+      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -59,6 +62,20 @@ jobs:
           path: api/target/wx-api.jar
           if-no-files-found: error
           retention-days: 7
+
+      # jar 也发到固定的滚动 Release：部署时由服务器自己下载（GitHub runner 到
+      # 服务器这段上行只有 ~20KB/s，98MB 的 jar 走 rsync 多次卡死；服务器下行
+      # 实测 ~7MB/s）。Release 是公开仓库的公开链接，无需鉴权，jar 内无密钥。
+      - name: Publish API jar to rolling release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: api
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view deploy-artifacts >/dev/null 2>&1 || \
+            gh release create deploy-artifacts --title "部署构件（滚动覆盖）" \
+              --notes "每次部署覆盖 wx-api.jar。仅供服务器下载，不要手动删除该 Release。" --latest=false
+          gh release upload deploy-artifacts target/wx-api.jar --clobber
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -133,8 +150,9 @@ jobs:
 
       - name: Upload release files
         id: upload
-        # 之前踩过 87MB jar 上传卡死把整个 job 拖到 30 分钟超时，这里单独限时
-        timeout-minutes: 12
+        # 之前踩过 jar 上传卡死把整个 job 拖到 30 分钟超时；这里限时 16 分钟
+        # （3 轮 × 单次 4 分钟硬超时 + 校验），卡死会在几分钟内暴露
+        timeout-minutes: 16
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
@@ -142,18 +160,23 @@ jobs:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           RELEASE_ID: ${{ github.sha }}
         run: |
+          # 卡住时至少要能看到卡在哪一步、哪个文件
+          set -x
           # 直连云服务器：runner 直接 SSH 到 DEPLOY_HOST，不再经跳板机。
           # BatchMode 禁止任何交互式提示；ServerAlive 让链路真死时快速失败。
-          SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
+          SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ConnectionAttempts=2"
           DEPLOY_PORT="${DEPLOY_PORT:-2232}"
           TARGET="$DEPLOY_USER@$DEPLOY_HOST"
+          # 单次 rsync 最多 4 分钟：卡死的连接会被杀掉，交给下一轮重试；
+          # jar 用 --append-verify，重试时从上次传到的位置继续而不是从头再来
+          RSYNC_TIMEOUT=240
 
-          ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+          timeout $RSYNC_TIMEOUT ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
             "mkdir -p '$DEPLOY_PATH/.deploy/$RELEASE_ID/api' '$DEPLOY_PATH/.deploy/$RELEASE_ID/web'"
 
-          # rsync 直传；--partial 让中断后可断点续传，每步最多重试 3 次
+          # rsync 直传；--partial/--append-verify 让中断后可断点续传，每步最多重试 3 次
           for attempt in 1 2 3; do
-            if rsync -az --delete --partial --timeout=120 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
+            if timeout $RSYNC_TIMEOUT rsync -az -v --delete --partial --timeout=90 --contimeout=30 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
               release/web/ "$TARGET:$DEPLOY_PATH/.deploy/$RELEASE_ID/web/"; then
               break
             fi
@@ -162,12 +185,14 @@ jobs:
             sleep 5
           done
           for attempt in 1 2 3; do
-            if rsync -az --partial --timeout=120 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
-              release/api/wx-api.jar "$TARGET:$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar"; then
+            if timeout $RSYNC_TIMEOUT ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+              "curl -fsSL -C - --retry 3 --retry-all-errors --max-time 280 \
+                -o '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' \
+                'https://github.com/${{ github.repository }}/releases/download/deploy-artifacts/wx-api.jar?v=$RELEASE_ID'"; then
               break
             fi
-            echo "api jar 上传第 $attempt 次失败，重试"
-            [ "$attempt" -lt 3 ] || { echo '::error::api jar 上传失败：3 次均未成功'; exit 1; }
+            echo "api jar 下载第 $attempt 次失败，重试（curl -C - 会续传）"
+            [ "$attempt" -lt 3 ] || { echo '::error::api jar 下载失败：3 次均未成功'; exit 1; }
             sleep 5
           done
 
