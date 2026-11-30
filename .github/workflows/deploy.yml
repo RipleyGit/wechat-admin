@@ -176,7 +176,7 @@ jobs:
 
           # rsync 直传；--partial/--append-verify 让中断后可断点续传，每步最多重试 3 次
           for attempt in 1 2 3; do
-            if timeout $RSYNC_TIMEOUT rsync -az -v --delete --partial --timeout=90 --contimeout=30 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
+            if timeout $RSYNC_TIMEOUT rsync -az -v --delete --partial --timeout=90 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
               release/web/ "$TARGET:$DEPLOY_PATH/.deploy/$RELEASE_ID/web/"; then
               break
             fi
