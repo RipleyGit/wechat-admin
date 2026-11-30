@@ -16,9 +16,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    # 发布滚动 Release 需要写权限；PR 上该步骤被 if 跳过，只读不影响
-    permissions:
-      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -63,35 +60,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # jar 也发到固定的滚动 Release：部署时由服务器自己下载（GitHub runner 到
-      # 服务器这段上行只有 ~20KB/s，98MB 的 jar 走 rsync 多次卡死；服务器下行
-      # 实测 ~7MB/s）。Release 是公开仓库的公开链接，无需鉴权，jar 内无密钥。
-      - name: Publish API jar to rolling release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        working-directory: api
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view deploy-artifacts >/dev/null 2>&1 || \
-            gh release create deploy-artifacts --title "部署构件（滚动覆盖）" \
-              --notes "每次部署覆盖 wx-api.jar。仅供服务器下载，不要手动删除该 Release。" --latest=false
-          gh release upload deploy-artifacts target/wx-api.jar --clobber
-
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     environment: production
     # 直连阿里云 VPS（公网服务器）部署。部署路径 /opt/wechat-admin：
-    # 前端仍以静态文件形式由宿主机 Nginx 提供并反代 /wx/ 到 127.0.0.1:18088；
-    # 后端 API 以 Docker 容器运行（镜像 wechat-admin:latest，host 网络，
-    # compose 文件与 Dockerfile 见 api/deploy/docker-compose.yml、api/Dockerfile）。
+    # 前端以静态文件形式由宿主机 Nginx 提供并反代 /wx/ 到 127.0.0.1:18088；
+    # 后端 API 以 Docker 容器运行（镜像 wechat-admin:latest，host 网络，单容器不用 compose）。
+    # GitHub runner 到服务器上行只有 ~20KB/s，所以 jar 不在 CI 侧传输：服务器自己
+    # 从 codeload 拉源码（快），用 maven 容器构建出 jar，再 docker build。
     # 首次从 systemd 迁移见 .docs/docker-deploy.md。
     # （2026-11-28 由跳板机 + NAS 方案回滚；2026-11-30 后端改为容器部署。）
     timeout-minutes: 30
     steps:
-      # 上传步骤要 rsync api/Dockerfile 和 api/deploy/docker-compose.yml，
-      # 这两个文件不在构建产物里，需要代码仓工作区
+      # 上传步骤要 rsync api/Dockerfile，它不在构建产物里，需要代码仓工作区
       - name: Check out source
         uses: actions/checkout@v4
 
@@ -101,13 +84,6 @@ jobs:
         with:
           name: web-dist
           path: release/web
-
-      - name: Download API artifact
-        id: download_api
-        uses: actions/download-artifact@v4
-        with:
-          name: api-jar
-          path: release/api
 
       # 直连云服务器部署。缺任何一个 secret 都尽早失败，避免部署到错误地址。
       # DEPLOY_SSH_PRIVATE_KEY 是部署用户私钥的完整内容（含 BEGIN/END 行），
@@ -184,39 +160,26 @@ jobs:
             [ "$attempt" -lt 3 ] || { echo '::error::web 上传失败：3 次均未成功'; exit 1; }
             sleep 5
           done
-          for attempt in 1 2 3; do
-            if timeout $RSYNC_TIMEOUT ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
-              "curl -fsSL -C - --retry 3 --retry-all-errors --max-time 280 \
-                -o '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' \
-                'https://github.com/${{ github.repository }}/releases/download/deploy-artifacts/wx-api.jar?v=$RELEASE_ID'"; then
-              break
-            fi
-            echo "api jar 下载第 $attempt 次失败，重试（curl -C - 会续传）"
-            [ "$attempt" -lt 3 ] || { echo '::error::api jar 下载失败：3 次均未成功'; exit 1; }
-            sleep 5
-          done
-
-          # Dockerfile 与 compose 文件也随发布更新（体积很小），服务器用它构建镜像/起容器
+          # Dockerfile 也随发布更新（体积很小），服务器用它构建镜像
           for attempt in 1 2 3; do
             if rsync -az --partial --timeout=60 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
-              api/Dockerfile api/deploy/docker-compose.yml "$TARGET:$DEPLOY_PATH/"; then
+              api/Dockerfile "$TARGET:$DEPLOY_PATH/"; then
               break
             fi
-            echo "Dockerfile/compose 上传第 $attempt 次失败，重试"
-            [ "$attempt" -lt 3 ] || { echo '::error::Dockerfile/compose 上传失败：3 次均未成功'; exit 1; }
+            echo "Dockerfile 上传第 $attempt 次失败，重试"
+            [ "$attempt" -lt 3 ] || { echo '::error::Dockerfile 上传失败：3 次均未成功'; exit 1; }
             sleep 5
           done
 
-          # 校验远端文件完整（jar 字节数一致，web 有 index.html）
-          local_size=$(wc -c < release/api/wx-api.jar | tr -d ' ')
+          # 校验远端文件完整
           ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
-            "test -s '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' && test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html' && test -s '$DEPLOY_PATH/Dockerfile' && test -s '$DEPLOY_PATH/docker-compose.yml' && test \"\$(wc -c < '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' | tr -d ' ')\" = '$local_size'" \
-            || { echo '::error::远端文件校验失败：jar 大小不一致或文件缺失'; exit 1; }
-          echo "上传完成（web + api jar $local_size 字节）"
+            "test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html' && test -s '$DEPLOY_PATH/Dockerfile'" \
+            || { echo '::error::远端文件校验失败：文件缺失'; exit 1; }
+          echo "上传完成（web + Dockerfile）"
 
-      # 后端以 Docker 容器运行（见 api/deploy/docker-compose.yml）：
-      # 构建新镜像 -> docker compose 重建容器 -> 本机探测 127.0.0.1:18088。
+      # 后端以 Docker 容器运行：构建新镜像 -> docker run 重建容器 -> 本机探测。
       # 探测失败自动回滚到上一个镜像。首次部署会顺带停用旧的 systemd 服务。
+      # 只有一个容器，不用 compose，启动参数全部显式写在下面的 docker run 里。
       # Nginx 提供前端并反代 /wx/ 到 127.0.0.1:18088，健康检查在服务器本机执行。
       - name: Activate release
         id: activate
@@ -231,15 +194,33 @@ jobs:
           SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
           DEPLOY_PORT="${DEPLOY_PORT:-2232}"
           ssh -p "$DEPLOY_PORT" $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -eu
-            test -s '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar'
+            "set -euo pipefail
             test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html'
+            # jar 由服务器自己构建：GitHub 到服务器的上行只有 ~20KB/s，98MB 的 jar
+            # 从 CI 侧传不过来；codeload 拉源码实测可用，Maven 依赖走公网（3-14MB/s）。
+            mkdir -p '$DEPLOY_PATH/.deploy/$RELEASE_ID/src'
+            curl -fsSL --retry 3 --retry-all-errors --max-time 180 \
+              'https://codeload.github.com/${{ github.repository }}/tar.gz/$RELEASE_ID' \
+              | tar -xz -C '$DEPLOY_PATH/.deploy/$RELEASE_ID/src' --strip-components=1
+            # 构建用 maven 镜像（Docker Hub 直连不通，从可用镜像源补）
+            docker image inspect maven:3.8-eclipse-temurin-8 >/dev/null 2>&1 || {
+              docker pull docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8
+              docker tag docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8 maven:3.8-eclipse-temurin-8
+            }
+            # Maven 本地仓库放命名卷，第二次部署起只下增量依赖
+            docker volume create wechat-m2 >/dev/null
+            docker run --rm -v wechat-m2:/root/.m2 \
+              -v '$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api:/src' -w /src \
+              maven:3.8-eclipse-temurin-8 mvn -q -B -DskipTests package
             # 基础镜像缺失时从可用的镜像源补（服务器上 Docker Hub 直连不通）
             docker image inspect eclipse-temurin:8-jre-jammy >/dev/null 2>&1 || {
               docker pull docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy
               docker tag docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy eclipse-temurin:8-jre-jammy
             }
             # 先构建镜像（失败时线上仍是旧版本，不受影响），保留上一个镜像用于回滚
+            mkdir -p '$DEPLOY_PATH/.deploy/$RELEASE_ID/api'
+            cp '$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api/target/wx-api.jar' \
+               '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar'
             cd '$DEPLOY_PATH/.deploy/$RELEASE_ID/api'
             cp '$DEPLOY_PATH/Dockerfile' .
             docker tag wechat-admin:latest wechat-admin:previous 2>/dev/null || true
@@ -249,8 +230,25 @@ jobs:
               systemctl stop wechat-admin || true
               systemctl disable wechat-admin || true
             fi
-            cd '$DEPLOY_PATH'
-            docker compose -f docker-compose.yml up -d --remove-orphans
+            # 以 container 形式启动（只有一个容器，不用 compose）：
+            # host 网络保住 127.0.0.1:18088 和宿主机 /etc/hosts 的 dsm.bleem.site 解析；
+            # 不再挂 env 文件：PROFILE_ACTIVE 在这里直接传，其余业务配置（数据库/Redis/
+            # MQTT/小程序开关等）全部来自 Nacos（NACOS_REMOTE_FIRST=true 覆盖本地默认值）。
+            # --memory 接替原 systemd 的 MemoryMax；日志挂宿主机 ./logs。
+            start_container() {
+              docker rm -f wechat-admin >/dev/null 2>&1 || true
+              docker run -d --name wechat-admin \
+                --network host \
+                --restart unless-stopped \
+                -e PROFILE_ACTIVE=prod \
+                -e NACOS_REMOTE_FIRST=true \
+                -v '$DEPLOY_PATH/logs:/app/logs' \
+                --memory 720m --memory-swap 720m \
+                --stop-timeout 30 \
+                --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 \
+                wechat-admin:latest
+            }
+            start_container
             ready=0
             for i in \$(seq 1 30); do
               code=\$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:18088/wx/notify/deploy-success' -X POST \
@@ -263,7 +261,7 @@ jobs:
               docker logs --tail 100 wechat-admin || true
               if docker image inspect wechat-admin:previous >/dev/null 2>&1; then
                 docker tag wechat-admin:previous wechat-admin:latest
-                docker compose -f docker-compose.yml up -d
+                start_container
               fi
               exit 1
             fi
@@ -343,7 +341,6 @@ jobs:
           PROJECT: ${{ github.event.repository.name }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STEP_DOWNLOAD_WEB: ${{ steps.download_web.outcome }}
-          STEP_DOWNLOAD_API: ${{ steps.download_api.outcome }}
           STEP_VALIDATE: ${{ steps.validate.outcome }}
           STEP_CONFIGURE_SSH: ${{ steps.configure_ssh.outcome }}
           STEP_UPLOAD: ${{ steps.upload.outcome }}
@@ -355,7 +352,6 @@ jobs:
           commit_msg = (os.environ.get('COMMIT_MSG') or '').split('\n', 1)[0].strip()
           step_map = {
               'STEP_DOWNLOAD_WEB':   ('下载前端构件', ''),
-              'STEP_DOWNLOAD_API':   ('下载后端构件', ''),
               'STEP_VALIDATE':       ('校验部署配置', ''),
               'STEP_CONFIGURE_SSH':  ('配置部署 SSH 密钥', ''),
               'STEP_UPLOAD':         ('上传发布文件到云服务器', ''),
