@@ -14,6 +14,13 @@ Restart=on-failure
 RestartSec=5
 SuccessExitStatus=143
 LimitNOFILE=65535
+# 兜底：应用即使再出现线程/内存泄漏，也只会被 systemd 杀掉重启，不会拖垮整台机器。
+# 正常 RSS 约 350–450 MB（堆 384 MB + 元空间 + 线程栈），留出余量。
+# 2026-11-30 曾因 MQTT 重连泄漏涨到 1700+ 线程、RSS 730 MB，把系统内存挤光。
+MemoryHigh=600M
+MemoryMax=700M
+# Tomcat 最多 1000 个工作线程（application.yml server.tomcat.threads.max），再留些给后台线程
+TasksMax=1200
 
 [Install]
 WantedBy=multi-user.target

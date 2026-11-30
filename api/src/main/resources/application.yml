@@ -123,8 +123,13 @@ mqtt:
   password: ${MQTT_PASSWORD:}
   keep-alive: ${MQTT_KEEP_ALIVE:60}
   connect-timeout: ${MQTT_CONNECT_TIMEOUT:30}
+  # 掉线/建连失败后由 MqttConnectionServiceImpl 自己重连（Paho 自带的重连已关闭）
   auto-reconnect: ${MQTT_AUTO_RECONNECT:true}
   clean-session: ${MQTT_CLEAN_SESSION:true}
+  # 重连退避：从 retry-base-ms 起逐次翻倍，封顶 retry-max-ms；
+  # broker 拒绝认证（账号密码错）时直接按 retry-max-ms 重试
+  retry-base-ms: ${MQTT_RETRY_BASE_MS:5000}
+  retry-max-ms: ${MQTT_RETRY_MAX_MS:300000}
 
 deploy:
   webhook:
