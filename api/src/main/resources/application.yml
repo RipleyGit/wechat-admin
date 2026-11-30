@@ -51,8 +51,8 @@ nacos:
     server-addr: ${NACOS_ADDR:dsm.bleem.site:8848}
     namespace: ${NACOS_NAMESPACE:}
     group: ${NACOS_GROUP:DEFAULT_GROUP}
-    username: ${NACOS_USERNAME:}
-    password: ${NACOS_PASSWORD:}
+    username: ${NACOS_USERNAME:nacos}
+    password: ${NACOS_PASSWORD:nacos}
     data-id: wechat-admin.yml
     type: yaml
     auto-refresh: ${NACOS_AUTO_REFRESH:true}
