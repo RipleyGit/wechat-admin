@@ -65,10 +65,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     environment: production
-    # 回滚到最初的部署方式：直连阿里云 VPS（公网服务器），不再经跳板机到 NAS。
-    # 部署路径 /opt/wechat-admin，应用以 systemd 服务 wechat-admin 运行，
-    # Nginx 提供前端并反代 /wx/ 到 127.0.0.1:18088。
-    # （2026-11-28 由跳板机 + NAS 方案回滚；原始设计见 4194f0f。）
+    # 直连阿里云 VPS（公网服务器）部署。部署路径 /opt/wechat-admin：
+    # 前端仍以静态文件形式由宿主机 Nginx 提供并反代 /wx/ 到 127.0.0.1:18088；
+    # 后端 API 以 Docker 容器运行（镜像 wechat-admin:latest，host 网络，
+    # compose 文件与 Dockerfile 见 api/deploy/docker-compose.yml、api/Dockerfile）。
+    # 首次从 systemd 迁移见 .docs/docker-deploy.md。
+    # （2026-11-28 由跳板机 + NAS 方案回滚；2026-11-30 后端改为容器部署。）
     timeout-minutes: 30
     steps:
       - name: Download web artifact
@@ -126,6 +128,8 @@ jobs:
 
       - name: Upload release files
         id: upload
+        # 之前踩过 87MB jar 上传卡死把整个 job 拖到 30 分钟超时，这里单独限时
+        timeout-minutes: 12
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
@@ -162,18 +166,31 @@ jobs:
             sleep 5
           done
 
+          # Dockerfile 与 compose 文件也随发布更新（体积很小），服务器用它构建镜像/起容器
+          for attempt in 1 2 3; do
+            if rsync -az --partial --timeout=60 -e "ssh -p $DEPLOY_PORT $SSH_OPTS" \
+              api/Dockerfile api/deploy/docker-compose.yml "$TARGET:$DEPLOY_PATH/"; then
+              break
+            fi
+            echo "Dockerfile/compose 上传第 $attempt 次失败，重试"
+            [ "$attempt" -lt 3 ] || { echo '::error::Dockerfile/compose 上传失败：3 次均未成功'; exit 1; }
+            sleep 5
+          done
+
           # 校验远端文件完整（jar 字节数一致，web 有 index.html）
           local_size=$(wc -c < release/api/wx-api.jar | tr -d ' ')
           ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
-            "test -s '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' && test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html' && test \"\$(wc -c < '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' | tr -d ' ')\" = '$local_size'" \
+            "test -s '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' && test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html' && test -s '$DEPLOY_PATH/Dockerfile' && test -s '$DEPLOY_PATH/docker-compose.yml' && test \"\$(wc -c < '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' | tr -d ' ')\" = '$local_size'" \
             || { echo '::error::远端文件校验失败：jar 大小不一致或文件缺失'; exit 1; }
           echo "上传完成（web + api jar $local_size 字节）"
 
-      # 应用以 systemd 服务 wechat-admin 运行（/etc/systemd/system/wechat-admin.service），
-      # 配置在 /etc/wechat-admin/wechat-admin.env；Nginx 提供前端并反代 /wx/ 到 127.0.0.1:18088。
-      # 健康检查在服务器本机执行，127.0.0.1 指向服务器自身。
+      # 后端以 Docker 容器运行（见 api/deploy/docker-compose.yml）：
+      # 构建新镜像 -> docker compose 重建容器 -> 本机探测 127.0.0.1:18088。
+      # 探测失败自动回滚到上一个镜像。首次部署会顺带停用旧的 systemd 服务。
+      # Nginx 提供前端并反代 /wx/ 到 127.0.0.1:18088，健康检查在服务器本机执行。
       - name: Activate release
         id: activate
+        timeout-minutes: 15
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
@@ -187,14 +204,23 @@ jobs:
             "set -eu
             test -s '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar'
             test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html'
-            rm -rf '$DEPLOY_PATH/web.previous'
-            test ! -e '$DEPLOY_PATH/web' || mv '$DEPLOY_PATH/web' '$DEPLOY_PATH/web.previous'
-            mv '$DEPLOY_PATH/.deploy/$RELEASE_ID/web' '$DEPLOY_PATH/web'
-            test ! -e '$DEPLOY_PATH/wechat-admin.previous.jar' || rm -f '$DEPLOY_PATH/wechat-admin.previous.jar'
-            test ! -e '$DEPLOY_PATH/wechat-admin.jar' || mv '$DEPLOY_PATH/wechat-admin.jar' '$DEPLOY_PATH/wechat-admin.previous.jar'
-            mv '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar' '$DEPLOY_PATH/wechat-admin.jar'
-            systemctl restart wechat-admin
-            systemctl is-active --quiet wechat-admin
+            # 基础镜像缺失时从可用的镜像源补（服务器上 Docker Hub 直连不通）
+            docker image inspect eclipse-temurin:8-jre-jammy >/dev/null 2>&1 || {
+              docker pull docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy
+              docker tag docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy eclipse-temurin:8-jre-jammy
+            }
+            # 先构建镜像（失败时线上仍是旧版本，不受影响），保留上一个镜像用于回滚
+            cd '$DEPLOY_PATH/.deploy/$RELEASE_ID/api'
+            cp '$DEPLOY_PATH/Dockerfile' .
+            docker tag wechat-admin:latest wechat-admin:previous 2>/dev/null || true
+            docker build -q -t 'wechat-admin:$RELEASE_ID' -t wechat-admin:latest .
+            # 迁移期一次性：停掉 systemd 版服务释放 18088 端口，之后这里就是 no-op
+            if systemctl cat wechat-admin >/dev/null 2>&1; then
+              systemctl stop wechat-admin || true
+              systemctl disable wechat-admin || true
+            fi
+            cd '$DEPLOY_PATH'
+            docker compose -f docker-compose.yml up -d --remove-orphans
             ready=0
             for i in \$(seq 1 30); do
               code=\$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:18088/wx/notify/deploy-success' -X POST \
@@ -202,7 +228,21 @@ jobs:
               if [ \"\$code\" != '000' ] && [ -n \"\$code\" ]; then ready=1; break; fi
               sleep 2
             done
-            [ \"\$ready\" -eq 1 ] || { echo 'service did not become ready in time'; exit 1; }
+            if [ \"\$ready\" -ne 1 ]; then
+              echo 'new container did not become ready, rolling back to previous image'
+              docker logs --tail 100 wechat-admin || true
+              if docker image inspect wechat-admin:previous >/dev/null 2>&1; then
+                docker tag wechat-admin:previous wechat-admin:latest
+                docker compose -f docker-compose.yml up -d
+              fi
+              exit 1
+            fi
+            # 后端就绪后才切换前端，失败时新旧两边都保持原样
+            rm -rf '$DEPLOY_PATH/web.previous'
+            test ! -e '$DEPLOY_PATH/web' || mv '$DEPLOY_PATH/web' '$DEPLOY_PATH/web.previous'
+            mv '$DEPLOY_PATH/.deploy/$RELEASE_ID/web' '$DEPLOY_PATH/web'
+            # 清理一周前的旧镜像层，防止磁盘被每次部署的 jar 堆满
+            docker image prune -f --filter 'until=168h' >/dev/null || true
             rm -rf '$DEPLOY_PATH/.deploy/$RELEASE_ID'"
 
       # 通知走通用推送网关：请求头里的公众号推送密钥决定发到哪个公众号，
@@ -289,7 +329,7 @@ jobs:
               'STEP_VALIDATE':       ('校验部署配置', ''),
               'STEP_CONFIGURE_SSH':  ('配置部署 SSH 密钥', ''),
               'STEP_UPLOAD':         ('上传发布文件到云服务器', ''),
-              'STEP_ACTIVATE':       ('激活新版本并重启服务', ''),
+              'STEP_ACTIVATE':       ('构建镜像并重启容器', ''),
           }
           failed_step = '未知步骤'
           for env_key, (name, err_detail) in step_map.items():

@@ -1,0 +1,32 @@
+# 生产 Docker 部署（aecs.bleem.site）。由 .github/workflows/deploy.yml 上传并执行。
+# 首次从 systemd 迁移的步骤见 .docs/docker-deploy.md。
+services:
+  api:
+    image: wechat-admin:latest
+    container_name: wechat-admin
+    # host 网络：容器直接用宿主机的 127.0.0.1:18088，nginx 反代配置不用改。
+    # 也顺带继承宿主机 /etc/hosts 里的 dsm.bleem.site -> 10.15.140.163，
+    # 否则容器内解析不了这个域名，Nacos/MySQL/Redis 全连不上。
+    network_mode: host
+    # 等价于 systemd 的 enable + Restart=on-failure（docker 重启后跟着起）
+    restart: unless-stopped
+    env_file:
+      # 仍在用的配置：PROFILE_ACTIVE、JAVA_OPTS、数据库/Redis/MQTT 密码等。
+      # 精简到只留 Nacos 连接信息后这个文件可以删，但删之前先把这里列出的项
+      # 搬到 Nacos，见 .docs/docker-deploy.md「env 文件能不能删」。
+      - /etc/wechat-admin/wechat-admin.env
+    environment:
+      # 让 Nacos 覆盖本地 application*.yml。不设的话本地 mqtt.username 的空默认值
+      # 会盖掉 Nacos 里的 MQTT 账号，MQTT 一直连不上（2026-11-30 实际踩过）。
+      NACOS_REMOTE_FIRST: "true"
+    volumes:
+      # logback 写 ./logs/wx.%d.log（相对 WORKDIR /app），挂到宿主机保留日志
+      - ./logs:/app/logs
+    stop_grace_period: 30s
+    # 兜底：再出现线程/内存泄漏时把单个容器限制住，不拖垮整台机器（原先 systemd 的 MemoryMax）
+    mem_limit: 720m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
