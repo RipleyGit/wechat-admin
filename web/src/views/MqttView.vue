@@ -1,116 +1,92 @@
 <template>
-  <div class="page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">MQTT 消息队列</h1>
-        <div class="page-subtitle">
-          订阅 broker 上的主题，收到的消息可以转发成微信文本客服消息推给指定粉丝。
-          消息流只实时展示，不落库，刷新页面会清空。
+  <div class="mqtt-page">
+    <!-- 左：订阅列表 -->
+    <aside class="sub-side">
+      <el-button class="add-btn" @click="edit({})">
+        <el-icon><Plus /></el-icon>添加订阅
+      </el-button>
+      <div class="sub-list" v-loading="loading">
+        <div v-for="(row, i) in list" :key="row.id" class="sub-item"
+             :class="{ active: activeId === row.id, off: row.enabled !== 1 }"
+             @click="toggleActive(row)">
+          <span class="sub-bar" :style="{ background: colorOf(i) }"></span>
+          <div class="sub-main">
+            <div class="sub-name" :title="row.topic">{{ row.alias || row.topic }}</div>
+            <div v-if="row.forwardEnabled" class="sub-fwd">转发 {{ row.forwardTargetCount }} 人</div>
+          </div>
+          <span class="sub-qos">QoS {{ row.qos }}</span>
+          <span class="sub-ops" @click.stop>
+            <el-icon title="编辑" @click="edit(row)"><Edit /></el-icon>
+            <el-icon title="删除" @click="removeRows([row])"><Delete /></el-icon>
+          </span>
         </div>
+        <div v-if="!list.length && !loading" class="muted sub-empty">还没有订阅</div>
       </div>
-      <div class="head-actions">
-        <el-button :disabled="!selected.length" @click="removeRows(selected)">
-          删除（{{ selected.length }}）
-        </el-button>
-        <el-button type="primary" @click="edit({})">新增订阅</el-button>
+      <div class="sse-state">
+        <span class="dot" :class="{ on: sseConnected }"></span>
+        {{ sseConnected ? '消息流已连接' : '消息流未连接' }}
       </div>
-    </div>
+    </aside>
 
-    <!-- 订阅列表 -->
-    <div class="surface table-surface">
-      <div class="toolbar filter-bar">
-        <el-input v-model="params.topic" placeholder="topic" clearable style="width: 220px" @change="reload" />
-        <el-select v-model="params.enabled" placeholder="状态" clearable style="width: 120px" @change="reload">
-          <el-option label="启用" :value="1" />
-          <el-option label="停用" :value="0" />
+    <!-- 右：消息流 + 发布 -->
+    <section class="chat">
+      <div class="chat-bar">
+        <el-select v-model="displayFormat" size="small" style="width: 110px">
+          <el-option label="JSON" value="json" />
+          <el-option label="Plaintext" value="plain" />
         </el-select>
-        <el-button @click="load">刷新</el-button>
+        <span v-if="activeSub" class="filter-chip">
+          仅看 {{ activeSub.alias || activeSub.topic }}
+          <el-icon @click="activeId = null"><Close /></el-icon>
+        </span>
+        <span class="grow-gap"></span>
+        <span v-for="t in tabs" :key="t.key" class="tab" :class="{ on: tab === t.key }" @click="tab = t.key">
+          {{ t.label }}
+        </span>
+        <span class="tab" @click="messages = []">清空</span>
       </div>
 
-      <el-table :data="list" v-loading="loading" @selection-change="(rows) => selected = rows">
-        <el-table-column type="selection" width="48" />
-        <el-table-column label="别名 / topic" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div v-if="row.alias">{{ row.alias }}</div>
-            <div class="mono" :class="{ muted: !!row.alias }">{{ row.topic }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="QoS" width="70">
-          <template #default="{ row }">{{ row.qos }}</template>
-        </el-table-column>
-        <el-table-column label="转发" width="150">
-          <template #default="{ row }">
-            <el-tag v-if="row.forwardEnabled" size="small" type="success">
-              文本消息 · {{ row.forwardTargetCount }} 人
-            </el-tag>
-            <span v-else class="muted">未配置</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="80">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.enabled === 1 ? 'success' : 'info'">
-              {{ row.enabled === 1 ? '启用' : '停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="createTime" label="创建时间" width="150" />
-        <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="edit(row)">编辑</el-button>
-            <el-button link type="primary" @click="removeRows([row])">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="pager">
-        <el-pagination layout="total,prev,pager,next" :total="total" :page-size="params.limit"
-                       :current-page="params.page" @current-change="(p) => { params.page = p; load() }" />
-      </div>
-    </div>
-
-    <!-- 消息流：收左发右，SSE 实时推，不落库 -->
-    <div class="surface stream-surface">
-      <div class="stream-head">
-        <span class="stream-title">消息流</span>
-        <el-tag size="small" :type="sseConnected ? 'success' : 'info'">
-          {{ sseConnected ? '已连接' : '未连接' }}
-        </el-tag>
-        <el-button link size="small" @click="messages = []">清空</el-button>
-      </div>
       <div class="stream-body" ref="streamBody">
-        <div v-for="(m, i) in messages" :key="i"
+        <div v-for="(m, i) in shownMessages" :key="i"
              class="bubble" :class="m.direction === 'out' ? 'bubble-out' : 'bubble-in'">
-          <div class="bubble-card">
+          <div v-if="m.parseError" class="bubble-err">{{ m.parseError }}</div>
+          <div class="bubble-card" :style="m.direction === 'in' ? { borderLeftColor: colorOfTopic(m.topic) } : null">
             <div class="bubble-meta">Topic: {{ m.topic }}<span class="bubble-qos">QoS: {{ m.qos }}</span></div>
-            <pre class="bubble-payload">{{ prettyPayload(m.payload) }}</pre>
+            <pre class="bubble-payload">{{ m.text }}</pre>
           </div>
           <div class="bubble-time">{{ formatTime(m.time) }}</div>
         </div>
-        <div v-if="!messages.length" class="muted stream-empty">还没有消息</div>
+        <div v-if="!shownMessages.length" class="muted stream-empty">还没有消息</div>
       </div>
-    </div>
 
-    <!-- 发布 -->
-    <div class="surface publish-surface">
-      <div class="stream-title">发布消息</div>
-      <div class="publish-form">
-        <el-select v-model="publishForm.topic" placeholder="选择已有订阅的 topic" filterable style="width: 240px">
-          <el-option v-for="t in topicOptions" :key="t" :label="t" :value="t" />
-        </el-select>
-        <el-select v-model="publishForm.format" style="width: 100px">
-          <el-option label="Text" value="text" />
-          <el-option label="JSON" value="json" />
-        </el-select>
-        <el-select v-model="publishForm.qos" style="width: 90px">
-          <el-option label="QoS 0" :value="0" />
-          <el-option label="QoS 1" :value="1" />
-          <el-option label="QoS 2" :value="2" />
-        </el-select>
-        <el-checkbox v-model="publishForm.retain">Retain</el-checkbox>
-        <el-button type="primary" :loading="publishing" @click="publish">发送</el-button>
+      <div class="composer">
+        <div class="composer-bar">
+          <el-select v-model="publishForm.format" size="small" style="width: 100px">
+            <el-option label="Text" value="text" />
+            <el-option label="JSON" value="json" />
+          </el-select>
+          <el-select v-model="publishForm.qos" size="small" style="width: 90px">
+            <el-option label="QoS 0" :value="0" />
+            <el-option label="QoS 1" :value="1" />
+            <el-option label="QoS 2" :value="2" />
+          </el-select>
+          <el-checkbox v-model="publishForm.retain" size="small">Retain</el-checkbox>
+          <el-button size="small" @click="showEditor = !showEditor">
+            <el-icon><component :is="showEditor ? ArrowDown : ArrowUp" /></el-icon>
+          </el-button>
+        </div>
+        <template v-if="showEditor">
+          <el-select v-model="publishForm.topic" placeholder="选择已有订阅的 topic" filterable class="topic-pick">
+            <el-option v-for="t in topicOptions" :key="t" :label="t" :value="t" />
+          </el-select>
+          <el-input v-model="publishForm.payload" type="textarea" :rows="5" resize="none"
+                    class="payload-input" :placeholder="payloadPlaceholder" />
+          <el-button class="send-btn" type="success" circle :loading="publishing" @click="publish">
+            <el-icon><Promotion /></el-icon>
+          </el-button>
+        </template>
       </div>
-      <el-input v-model="publishForm.payload" type="textarea" :rows="4" :placeholder="payloadPlaceholder" />
-    </div>
+    </section>
 
     <!-- 新增/编辑订阅 -->
     <el-dialog v-model="dialog" :title="form.id ? '编辑订阅' : '新增订阅'" width="640">
@@ -176,16 +152,16 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown, ArrowUp, Close, Delete, Edit, Plus, Promotion } from '@element-plus/icons-vue'
 import { api } from '@/api/console'
 import { session } from '@/lib/session'
 
 const list = ref([])
-const total = ref(0)
 const loading = ref(false)
-const selected = ref([])
-const params = reactive({ page: 1, limit: 10, topic: '', enabled: '' })
+// 侧栏一次拉全（订阅数量有限），不分页
+const params = reactive({ page: 1, limit: 200 })
 
 async function load() {
   loading.value = true
@@ -193,19 +169,42 @@ async function load() {
     // 只看当前选中公众号下的订阅；没选公众号时传空字符串，后端会退化成不筛选appid
     const r = await api.mqttSubscriptions({ ...params, appid: session.account?.appid || '' })
     list.value = r.data.list
-    total.value = r.data.totalCount
   } finally {
     loading.value = false
   }
 }
 
-function reload() {
-  params.page = 1
-  load()
-}
-
 // topic 下拉候选（发布用）：来自当前页列表，够用，必要时可筛选 topic 搜索后重新加载
 const topicOptions = computed(() => [...new Set(list.value.map(r => r.topic))])
+
+// ---------- 侧栏：配色 / 选中过滤 ----------
+const PALETTE = ['#1fc59a', '#f0a30a', '#4f8ef7', '#e5575a', '#9b6bf2', '#18b4c9']
+const colorOf = (i) => PALETTE[i % PALETTE.length]
+const activeId = ref(null)
+const activeSub = computed(() => list.value.find(r => r.id === activeId.value) || null)
+
+function toggleActive(row) {
+  activeId.value = activeId.value === row.id ? null : row.id
+}
+
+// MQTT 通配符匹配：+ 单层，# 多层（只能在末尾）
+function topicMatch(filter, topic) {
+  const f = filter.split('/'), t = topic.split('/')
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === '#') return true
+    if (i >= t.length) return false
+    if (f[i] !== '+' && f[i] !== t[i]) return false
+  }
+  return f.length === t.length
+}
+
+function colorOfTopic(topic) {
+  const i = list.value.findIndex(r => topicMatch(r.topic, topic))
+  return i < 0 ? '#c5ccd8' : colorOf(i)
+}
+
+// 选中订阅后，发布区的 topic 自动带入
+watch(activeSub, (s) => { if (s) publishForm.topic = s.topic })
 
 // ---------- 新增/编辑订阅 ----------
 const dialog = ref(false)
@@ -338,17 +337,34 @@ async function removeRows(rows) {
 
 // ---------- 消息流（SSE） ----------
 const messages = ref([])
+const displayFormat = ref('json')
+const tab = ref('all')
+const tabs = [{ key: 'all', label: '全部' }, { key: 'in', label: '已接收' }, { key: 'out', label: '已发送' }]
 const sseConnected = ref(false)
 const streamBody = ref(null)
 let eventSource = null
 
-function prettyPayload(payload) {
+// JSON 模式下解析失败时保留原文，并在气泡上方给出错误提示（和设计图一致）
+function render(m) {
+  if (displayFormat.value !== 'json') return { text: m.payload, parseError: '' }
   try {
-    return JSON.stringify(JSON.parse(payload), null, 2)
-  } catch {
-    return payload
+    return { text: JSON.stringify(JSON.parse(m.payload), null, 2), parseError: '' }
+  } catch (e) {
+    return { text: m.payload, parseError: String(e.message ? `SyntaxError: ${e.message}` : e) }
   }
 }
+
+const shownMessages = computed(() =>
+  messages.value
+    .filter(m => (tab.value === 'all' || m.direction === tab.value)
+      && (!activeSub.value || topicMatch(activeSub.value.topic, m.topic)))
+    .map(m => ({ ...m, ...render(m) })))
+
+watch(shownMessages, () => {
+  nextTick(() => {
+    if (streamBody.value) streamBody.value.scrollTop = streamBody.value.scrollHeight
+  })
+})
 
 function formatTime(iso) {
   const d = new Date(iso)
@@ -376,9 +392,6 @@ async function connectSse() {
         const m = JSON.parse(e.data)
         messages.value.push(m)
         if (messages.value.length > 100) messages.value.shift()
-        nextTick(() => {
-          if (streamBody.value) streamBody.value.scrollTop = streamBody.value.scrollHeight
-        })
       } catch (err) {
         console.error('[mqtt] 解析 SSE 消息失败', err)
       }
@@ -392,6 +405,7 @@ async function connectSse() {
 // ---------- 发布 ----------
 const publishForm = reactive({ topic: '', format: 'text', qos: 0, retain: false, payload: '' })
 const publishing = ref(false)
+const showEditor = ref(true)
 const payloadPlaceholder = computed(() =>
   publishForm.format === 'json' ? '{"msg": "hello"}' : '消息内容')
 
@@ -435,54 +449,65 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.head-actions { display: flex; gap: 10px; }
-.filter-bar { margin-bottom: 16px; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.mqtt-page { display: flex; height: calc(100vh - 68px); background: #fff; }
 .muted { color: #97a1b4; font-size: 12px; }
 .hint { color: #97a1b4; font-size: 12px; line-height: 1.6; margin-top: 4px; width: 100%; }
 .grow { width: 100%; }
-.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .prop-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
 
-.stream-surface, .publish-surface { margin-top: 16px; padding: 16px; }
-.stream-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.stream-title { font-weight: 600; }
-.stream-body {
-  height: 360px;
-  overflow-y: auto;
-  background: #f8f9fb;
-  border-radius: 8px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+/* 左栏 */
+.sub-side { width: 228px; flex: none; border-right: 1px solid #e8ecf3; display: flex; flex-direction: column; padding: 12px; background: #fafbfc; }
+.add-btn { width: 100%; color: #07c160; border-color: #07c160; background: #fff; }
+.add-btn:hover { background: #f0fbf5; color: #07c160; }
+.sub-list { flex: 1; overflow-y: auto; margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.sub-item { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.05); cursor: pointer; }
+.sub-item.active { box-shadow: 0 0 0 1.5px #07c160 inset; }
+.sub-item.off { opacity: .5; }
+.sub-bar { position: absolute; left: 4px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; }
+.sub-main { flex: 1; min-width: 0; }
+.sub-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-fwd { font-size: 11px; color: #07c160; margin-top: 2px; }
+.sub-qos { font-size: 12px; color: #97a1b4; flex: none; }
+.sub-ops { display: none; gap: 6px; color: #73809a; flex: none; }
+.sub-ops .el-icon:hover { color: #07c160; }
+.sub-item:hover .sub-ops { display: flex; }
+.sub-item:hover .sub-qos { display: none; }
+.sub-empty { text-align: center; margin-top: 40px; }
+.sse-state { font-size: 12px; color: #97a1b4; display: flex; align-items: center; gap: 6px; padding-top: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #c5ccd8; }
+.dot.on { background: #07c160; }
+
+/* 右侧 */
+.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-bar { height: 44px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid #e8ecf3; }
+.grow-gap { flex: 1; }
+.filter-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #07c160; background: #eaf8f0; padding: 2px 8px; border-radius: 10px; cursor: default; }
+.filter-chip .el-icon { cursor: pointer; }
+.tab { font-size: 13px; color: #4a5568; cursor: pointer; padding: 0 6px; border-left: 1px solid #e8ecf3; }
+.tab:first-of-type { border-left: none; }
+.tab.on { color: #07c160; }
+
+.stream-body { flex: 1; overflow-y: auto; background: #fff; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
 .stream-empty { text-align: center; margin-top: 140px; }
 
-.bubble { display: flex; flex-direction: column; max-width: 60%; }
+.bubble { display: flex; flex-direction: column; max-width: 62%; }
 .bubble-in { align-self: flex-start; align-items: flex-start; }
 .bubble-out { align-self: flex-end; align-items: flex-end; }
-.bubble-card {
-  border-radius: 10px;
-  padding: 12px 16px;
-  min-width: 180px;
-}
-.bubble-in .bubble-card {
-  background: #fff;
-  border-left: 3px solid #07c160;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
-}
+.bubble-card { border-radius: 10px; padding: 12px 16px; min-width: 180px; max-width: 100%; }
+.bubble-in .bubble-card { background: #fff; border-left: 3px solid #07c160; box-shadow: 0 1px 6px rgba(0,0,0,.08); }
 .bubble-out .bubble-card { background: #07c160; color: #fff; }
 .bubble-meta { font-size: 13px; font-weight: 600; margin-bottom: 8px; display: flex; gap: 12px; }
-.bubble-qos { font-weight: 400; opacity: 0.7; }
-.bubble-payload {
-  margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.bubble-time { font-size: 12px; color: #97a1b4; margin-top: 4px; }
+.bubble-qos { font-weight: 400; opacity: .7; }
+.bubble-payload { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+.bubble-time { font-size: 12px; color: #97a1b4; margin: 2px 0 6px; }
+.bubble-err { font-size: 12px; color: #e5575a; background: #fdecec; border: 1px solid #f9d0d0; border-radius: 3px; padding: 1px 6px; margin: 4px 0; max-width: 100%; word-break: break-all; }
 
-.publish-form { display: flex; gap: 10px; margin-bottom: 12px; align-items: center; }
+/* 发布区 */
+.composer { position: relative; flex: none; border-top: 1px solid #e8ecf3; }
+.composer-bar { display: flex; align-items: center; gap: 10px; padding: 8px 16px; }
+.topic-pick { width: 100%; }
+.topic-pick :deep(.el-select__wrapper), .payload-input :deep(.el-textarea__inner) { box-shadow: none; border-radius: 0; }
+.topic-pick :deep(.el-select__wrapper) { border-top: 1px solid #e8ecf3; border-bottom: 1px solid #e8ecf3; padding: 0 16px; }
+.payload-input :deep(.el-textarea__inner) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 16px; }
+.send-btn { position: absolute; right: 16px; bottom: 12px; }
 </style>

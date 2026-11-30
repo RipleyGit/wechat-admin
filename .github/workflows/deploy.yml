@@ -362,7 +362,7 @@ jobs:
           MQTT_URL: wss://mqtt.bleem.site:443/mqtt
           MQTT_USERNAME: ${{ secrets.MQTT_USERNAME }}
           MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
-          MQTT_TOPIC: github/wechat-admin
+          MQTT_TOPIC: github/${{ github.event.repository.name }}
           BUILD_RESULT: ${{ needs.build.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
