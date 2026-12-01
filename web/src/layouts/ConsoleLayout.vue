@@ -39,7 +39,18 @@ const user = ref(null)
 const unread = ref(0)
 const account = computed(() => session.account)
 let unreadTimer = null
-const nav = [
+
+/**
+ * 后端 sys_menu 的 icon 存 Element Plus 组件名，这里映射成组件。
+ * 新增菜单用了未登记的图标时回退到 Grid。
+ */
+const iconMap = { Grid, UserFilled, PriceTag, Picture, Promotion, ChatLineRound, ChatDotRound, Tickets, BellFilled, Cellphone, Connection }
+
+/**
+ * 接口不可用时的兜底，与 migrations/20261201_console_nav_menu.sql 保持一致。
+ * 菜单本身由 GET /manage/console/nav 返回（name/url/icon）。
+ */
+const fallbackNav = [
   { label: '运营概览', to: '/', icon: Grid },
   { label: '粉丝管理', to: '/followers', icon: UserFilled },
   { label: '用户标签', to: '/tags', icon: PriceTag },
@@ -55,6 +66,29 @@ const nav = [
   // MQTT 订阅与 appid cookie 无关，同上
   { label: 'MQTT 消息队列', to: '/mqtt', icon: Connection },
 ]
+const nav = ref(fallbackNav)
+
+/** sys_menu 的 url 约定：wx/ 前缀对应前端路由（wx/ 本身是首页 /） */
+function toRoute(url) {
+  const path = url.startsWith('wx/') ? url.slice(3) : url
+  return '/' + path
+}
+
+async function loadNav() {
+  try {
+    const items = (await api.nav()).data
+    if (!Array.isArray(items) || items.length === 0) return
+    nav.value = items.map((item) => ({
+      label: item.name,
+      to: toRoute(item.url),
+      icon: iconMap[item.icon] || Grid,
+      // 私信页有 48h 回复窗口，红点常驻侧边栏；后端不返回 badge，按 url 判断
+      badge: item.url === 'wx/messages',
+    }))
+  } catch {
+    // 接口失败沿用兜底菜单，不打扰用户
+  }
+}
 
 /**
  * 红点放在 layout 而不是私信页里：运营在系统里干别的事时也得能看见。
@@ -72,6 +106,7 @@ async function loadUnread() {
 
 onMounted(async () => {
   user.value = (await api.me()).user
+  loadNav()
   loadUnread()
   unreadTimer = setInterval(loadUnread, UNREAD_POLL_INTERVAL)
 })
