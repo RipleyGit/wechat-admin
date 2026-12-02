@@ -19,7 +19,7 @@ FROM (SELECT `menu_id` FROM `sys_menu` WHERE `name` = '微信管理' AND `parent
 WHERE NOT EXISTS (SELECT 1 FROM `sys_menu` WHERE `url` = 'wx/');
 
 INSERT INTO `sys_menu` (`parent_id`, `name`, `url`, `perms`, `type`, `icon`, `order_num`)
-SELECT p.`menu_id`, '粉丝管理', 'wx/followers', NULL, 1, 'UserFilled', 2
+SELECT p.`menu_id`, '微信用户', 'wx/followers', NULL, 1, 'UserFilled', 2
 FROM (SELECT `menu_id` FROM `sys_menu` WHERE `name` = '微信管理' AND `parent_id` = 0 AND `type` = 0 LIMIT 1) p
 WHERE NOT EXISTS (SELECT 1 FROM `sys_menu` WHERE `url` = 'wx/followers');
 
