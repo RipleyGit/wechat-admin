@@ -1,6 +1,7 @@
 package site.bleem.wechat.modules.wx.service;
 
 import com.alibaba.fastjson.JSONObject;
+import org.springframework.web.multipart.MultipartFile;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 
 import java.util.Map;
@@ -33,10 +34,19 @@ public interface WxMiniAuthService {
      * 完善资料，写入 wx_user。cancelled=true 时只把 profile_filled 置 1。
      * 必须带 code：接口无鉴权，靠服务端换 openid 防止冒用他人身份。
      *
+     * @param headimgurl 只接受 {@link #uploadAvatar} 返回的地址，传别的地址会被拒绝
      * @return 同 login 的视图
      */
     Map<String, Object> updateProfile(String miniAppid, String code, String nickname,
-                                      String userPhone, boolean cancelled);
+                                      String userPhone, String headimgurl, boolean cancelled);
+
+    /**
+     * 上传小程序 chooseAvatar 选的头像到对象存储，只返回地址，不写库。
+     * 用户点「保存」时再随 {@link #updateProfile} 写进 wx_user.headimgurl。
+     *
+     * @return { url }
+     */
+    Map<String, Object> uploadAvatar(String miniAppid, String code, MultipartFile file);
 
     /**
      * 签发子应用登录授权码（ES256 JWT）。

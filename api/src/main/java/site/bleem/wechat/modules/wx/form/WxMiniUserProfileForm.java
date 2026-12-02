@@ -20,6 +20,9 @@ public class WxMiniUserProfileForm {
 
     private String userPhone;
 
+    /** 头像，必须是 /wxMiniUser/avatar 返回的地址 */
+    private String headimgurl;
+
     /** 用户点了取消。只把 profile_filled 置 1，不改资料 */
     private Boolean cancelled;
 }

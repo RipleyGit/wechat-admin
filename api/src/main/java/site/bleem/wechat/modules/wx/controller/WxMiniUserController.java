@@ -4,6 +4,7 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.form.WxMiniUserLoginForm;
 import site.bleem.wechat.modules.wx.form.WxMiniUserProfileForm;
@@ -53,8 +54,19 @@ public class WxMiniUserController {
     public R profile(@RequestBody WxMiniUserProfileForm form) {
         Map<String, Object> view = wxMiniAuthService.updateProfile(
                 form.getMiniAppid(), form.getCode(), form.getNickname(),
-                form.getUserPhone(), Boolean.TRUE.equals(form.getCancelled()));
+                form.getUserPhone(), form.getHeadimgurl(), Boolean.TRUE.equals(form.getCancelled()));
         return R.ok().put(view);
+    }
+
+    /**
+     * 上传头像（小程序 chooseAvatar 的临时文件，wx.uploadFile 提交）。只返回地址，
+     * 保存资料时再随 /profile 写库。必须带 code。
+     */
+    @PostMapping("/avatar")
+    @ApiOperation(value = "上传小程序用户头像", notes = "multipart：miniAppid + code + file")
+    public R avatar(@RequestParam String miniAppid, @RequestParam String code,
+                    @RequestParam("file") MultipartFile file) {
+        return R.ok().put(wxMiniAuthService.uploadAvatar(miniAppid, code, file));
     }
 
     /**

@@ -71,13 +71,18 @@ public class MediaStoreServiceImpl implements MediaStoreService {
 
     @Override
     public String upload(String appid, InputStream in, long size, String contentType, String ext) {
+        return upload("wxmsg", appid, in, size, contentType, ext);
+    }
+
+    @Override
+    public String upload(String dir, String appid, InputStream in, long size, String contentType, String ext) {
         MinioClient client = minioClientProvider.getIfAvailable();
         if (client == null || !properties.isConfigured()) {
             log.warn("MinIO 不可用，跳过上传");
             closeQuietly(in);
             return null;
         }
-        String objectName = buildObjectName(appid, ext);
+        String objectName = buildObjectName(dir, appid, ext);
         try {
             PutObjectArgs.Builder builder = PutObjectArgs.builder()
                     .bucket(properties.getBucket())
@@ -316,15 +321,15 @@ public class MediaStoreServiceImpl implements MediaStoreService {
     }
 
     /**
-     * 对象路径：wxmsg/{appid}/{yyyyMMdd}/{uuid}.{ext}
+     * 对象路径：{dir}/{appid}/{yyyyMMdd}/{uuid}.{ext}，私信媒体的 dir 是 wxmsg
      * 按 appid 和日期分区，便于以后按账号或时间做清理
      */
-    private String buildObjectName(String appid, String ext) {
+    private String buildObjectName(String dir, String appid, String ext) {
         String name = UUID.randomUUID().toString().replace("-", "");
         if (StringUtils.hasText(ext)) {
             name = name + "." + ext;
         }
-        return "wxmsg/" + appid + "/" + LocalDate.now().format(DATE_DIR) + "/" + name;
+        return dir + "/" + appid + "/" + LocalDate.now().format(DATE_DIR) + "/" + name;
     }
 
     private String extOf(String fileName) {

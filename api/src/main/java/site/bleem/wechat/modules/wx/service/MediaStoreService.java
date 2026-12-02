@@ -30,6 +30,13 @@ public interface MediaStoreService {
     String upload(String appid, InputStream in, long size, String contentType, String ext);
 
     /**
+     * 同 {@link #upload}，但对象放在指定目录下，而不是私信媒体的 wxmsg/
+     *
+     * @param dir 顶层目录，如 avatar，不含斜杠
+     */
+    String upload(String dir, String appid, InputStream in, long size, String contentType, String ext);
+
+    /**
      * 把入站消息里的微信媒体转存到对象存储，并回填 wx_msg.detail.url
      *
      * 异步执行：回调有 5 秒超时，下载加上传远超这个时间。

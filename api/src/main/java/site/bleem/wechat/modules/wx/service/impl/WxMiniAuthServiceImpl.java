@@ -8,16 +8,21 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.multipart.MultipartFile;
 import site.bleem.wechat.common.exception.RRException;
+import site.bleem.wechat.modules.wx.config.MinioProperties;
 import site.bleem.wechat.modules.wx.entity.SysClientUserAuth;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.ClientTokenSigner;
+import site.bleem.wechat.modules.wx.service.MediaStoreService;
 import site.bleem.wechat.modules.wx.service.SysClientUserAuthService;
 import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMiniAuthService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +44,15 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
     private final WxAccountService wxAccountService;
     private final SysClientUserAuthService authService;
     private final ClientTokenSigner tokenSigner;
+    private final MediaStoreService mediaStoreService;
+    private final MinioProperties minioProperties;
+
+    /** 头像在对象存储里的顶层目录 */
+    private static final String AVATAR_DIR = "avatar";
+    /** chooseAvatar 给的是压缩过的图，正常几十 KB，2MB 足够 */
+    private static final long AVATAR_MAX_BYTES = 2L * 1024 * 1024;
+    /** wx_user.nickname 是 varchar(50)，type="nickname" 的输入框本身也不长 */
+    private static final int NICKNAME_MAX_LENGTH = 32;
 
     private final RestTemplate restTemplate = new RestTemplate();
 
@@ -109,7 +123,20 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
 
     @Override
     public Map<String, Object> updateProfile(String miniAppid, String code, String nickname,
-                                              String userPhone, boolean cancelled) {
+                                              String userPhone, String headimgurl, boolean cancelled) {
+        if (!cancelled) {
+            if (nickname != null) {
+                nickname = nickname.trim();
+                if (nickname.length() > NICKNAME_MAX_LENGTH) {
+                    throw new RRException("昵称不能超过 " + NICKNAME_MAX_LENGTH + " 个字");
+                }
+            }
+            // 接口无鉴权，不能让人随便填一个外链当头像，只认我们自己存过的地址
+            if (StringUtils.hasText(headimgurl)
+                    && !headimgurl.startsWith(minioProperties.publicUrl(AVATAR_DIR + "/"))) {
+                throw new RRException("头像地址无效，请重新选择头像");
+            }
+        }
         String miniOpenid = code2Openid(miniAppid, code);
         WxUser fan = findLinkedFan(miniAppid, miniOpenid);
         if (fan == null) {
@@ -119,14 +146,69 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
 
         UpdateWrapper<WxUser> update = new UpdateWrapper<WxUser>().eq("openid", fan.getOpenid());
         if (!cancelled) {
-            if (nickname != null) update.set("nickname", nickname);
+            if (StringUtils.hasText(nickname)) update.set("nickname", nickname);
             if (userPhone != null) update.set("phone", userPhone);
+            if (StringUtils.hasText(headimgurl)) update.set("headimgurl", headimgurl);
         }
         update.set("profile_filled", true);
         wxUserService.update(update);
 
         WxUser fresh = wxUserService.getById(fan.getOpenid());
         return linkedView(miniAppid, miniOpenid, fresh != null ? fresh : fan);
+    }
+
+    @Override
+    public Map<String, Object> uploadAvatar(String miniAppid, String code, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new RRException("请选择头像");
+        }
+        if (file.getSize() > AVATAR_MAX_BYTES) {
+            throw new RRException("头像不能超过 2MB");
+        }
+        if (!mediaStoreService.isAvailable()) {
+            log.warn("[小程序资料] 对象存储未配置，无法保存头像");
+            throw new RRException("暂不支持上传头像");
+        }
+        String miniOpenid = code2Openid(miniAppid, code);
+        WxUser fan = findLinkedFan(miniAppid, miniOpenid);
+        if (fan == null) {
+            throw new RRException("尚未关联服务号", 403);
+        }
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new RRException("读取头像失败");
+        }
+        // 按文件头判断格式，不信任文件名和 Content-Type
+        String ext = imageExt(bytes);
+        if (ext == null) {
+            throw new RRException("头像只支持 JPG、PNG、WEBP 图片");
+        }
+        String url = mediaStoreService.upload(AVATAR_DIR, fan.getAppid(),
+                new ByteArrayInputStream(bytes), bytes.length, "image/" + ("jpg".equals(ext) ? "jpeg" : ext), ext);
+        if (url == null) {
+            throw new RRException("头像上传失败，请稍后重试");
+        }
+        Map<String, Object> result = new LinkedHashMap<>(2);
+        result.put("url", url);
+        return result;
+    }
+
+    /** 由文件头识别 jpg / png / webp，其余返回 null */
+    private static String imageExt(byte[] b) {
+        if (b.length >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return "jpg";
+        }
+        if (b.length >= 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return "png";
+        }
+        if (b.length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return "webp";
+        }
+        return null;
     }
 
     @Override
