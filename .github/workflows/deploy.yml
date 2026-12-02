@@ -65,14 +65,16 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     environment: production
-    # 直连阿里云 VPS（公网服务器）部署。部署路径 /opt/wechat-admin：
-    # 前端以静态文件形式由宿主机 Nginx 提供并反代 /wx/ 到 127.0.0.1:18088；
-    # 后端 API 以 Docker 容器运行（镜像 wechat-admin:latest，host 网络，单容器不用 compose）。
-    # GitHub runner 到服务器上行只有 ~20KB/s，所以 jar 不在 CI 侧传输：服务器自己
-    # 从 codeload 拉源码（快），用 maven 容器构建出 jar，再 docker build。
-    # 首次从 systemd 迁移见 .docs/docker-deploy.md。
-    # （2026-11-28 由跳板机 + NAS 方案回滚；2026-11-30 后端改为容器部署。）
-    timeout-minutes: 30
+    # 拓扑：runner -> 阿里云 VPS（跳板机，公网 SSH）-> ZeroTier -> NAS。
+    # 跳板机继续负责构建 jar、托管前端静态文件（/opt/wechat-admin/web）、nginx 反代；
+    # API 容器改在 NAS 上构建并运行（镜像 wechat-admin:latest，host 网络，单容器）。
+    # 跳板机 -> NAS 上行实测约 340KB/s（VPS 出带宽限制），所以只传 98MB 的 jar，
+    # 不传整个镜像；eclipse-temurin 基础镜像一次性从镜像源拉取，失败则从跳板机导入。
+    # 首次部署自动把 nginx 的 /wx/ 反代从 127.0.0.1:18088 切到 NAS，
+    # 探测通过后才移除跳板机旧容器；任何一步失败，旧容器继续服务。
+    # GitHub runner 到服务器上行只有 ~20KB/s，jar 仍由跳板机自己从 codeload 拉源码构建。
+    # （2026-11-28 曾回滚过跳板机 + NAS 方案；2026-12-02 重新迁移，前端仍留在跳板机。）
+    timeout-minutes: 45
     steps:
       # 上传步骤要 rsync api/Dockerfile，它不在构建产物里，需要代码仓工作区
       - name: Check out source
@@ -85,10 +87,11 @@ jobs:
           name: web-dist
           path: release/web
 
-      # 直连云服务器部署。缺任何一个 secret 都尽早失败，避免部署到错误地址。
-      # DEPLOY_SSH_PRIVATE_KEY 是部署用户私钥的完整内容（含 BEGIN/END 行），
-      # DEPLOY_KNOWN_HOSTS 是 ssh-keyscan 的输出；对应公钥要装进部署用户
-      # ~/.ssh/authorized_keys（部署用户见 DEPLOY_USER，不要用 root）。
+      # 跳板机 + NAS 两段配置都要齐。缺任何一个 secret 都尽早失败，避免部署到错误地址。
+      # 跳板机：DEPLOY_SSH_PRIVATE_KEY（部署用户私钥，含 BEGIN/END 行）+ DEPLOY_KNOWN_HOSTS。
+      # NAS：仓库级 NAS_HOST/NAS_PORT/NAS_USER 优先，环境级 NAS_DEPLOY_* 兜底；
+      # 私钥优先用 DEPLOY_SSH_KEY（NAS 的 authorized_keys 装的就是它），
+      # NAS_DEPLOY_SSH_PRIVATE_KEY 作为备选一起带到跳板机，登录时逐个尝试。
       - name: Validate deploy configuration
         id: validate
         env:
@@ -98,6 +101,12 @@ jobs:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          NAS_HOST: ${{ secrets.NAS_HOST || secrets.NAS_DEPLOY_HOST }}
+          NAS_PORT: ${{ secrets.NAS_PORT || '22' }}
+          NAS_USER: ${{ secrets.NAS_USER || secrets.NAS_DEPLOY_USER }}
+          NAS_DEPLOY_PATH: ${{ secrets.NAS_DEPLOY_PATH }}
+          NAS_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          NAS_KEY_FALLBACK: ${{ secrets.NAS_DEPLOY_SSH_PRIVATE_KEY }}
         run: |
           missing=''
           [ -n "$DEPLOY_HOST" ] || missing="$missing DEPLOY_HOST"
@@ -106,6 +115,13 @@ jobs:
           [ -n "$DEPLOY_PATH" ] || missing="$missing DEPLOY_PATH"
           [ -n "$DEPLOY_SSH_PRIVATE_KEY" ] || missing="$missing DEPLOY_SSH_PRIVATE_KEY"
           [ -n "$DEPLOY_KNOWN_HOSTS" ] || missing="$missing DEPLOY_KNOWN_HOSTS"
+          [ -n "$NAS_HOST" ] || missing="$missing NAS_HOST/NAS_DEPLOY_HOST"
+          [ -n "$NAS_PORT" ] || missing="$missing NAS_PORT"
+          [ -n "$NAS_USER" ] || missing="$missing NAS_USER/NAS_DEPLOY_USER"
+          [ -n "$NAS_DEPLOY_PATH" ] || missing="$missing NAS_DEPLOY_PATH"
+          if [ -z "$NAS_KEY" ] && [ -z "$NAS_KEY_FALLBACK" ]; then
+            missing="$missing NAS_DEPLOY_SSH_PRIVATE_KEY/DEPLOY_SSH_KEY"
+          fi
           if [ -n "$missing" ]; then
             echo "::error::缺少必要的部署 Secrets:$missing"
             exit 1
@@ -177,101 +193,252 @@ jobs:
             || { echo '::error::远端文件校验失败：文件缺失'; exit 1; }
           echo "上传完成（web + Dockerfile）"
 
-      # 后端以 Docker 容器运行：构建新镜像 -> docker run 重建容器 -> 本机探测。
-      # 探测失败自动回滚到上一个镜像。首次部署会顺带停用旧的 systemd 服务。
-      # 只有一个容器，不用 compose，启动参数全部显式写在下面的 docker run 里。
-      # Nginx 提供前端并反代 /wx/ 到 127.0.0.1:18088，健康检查在服务器本机执行。
-      - name: Activate release
+      # 后端容器迁到 NAS：跳板机构建 jar -> 流式传到 NAS -> NAS 上 docker build + run
+      # -> 跳板机探测 NAS -> nginx 切到 NAS -> 停掉跳板机旧容器。
+      # NAS 的 18088 已确认空闲且跳板机可达；docker 走 /usr/local/bin/docker
+      #（ripley-nas 在 docker 组，无需 sudo）。DSM 对频繁新建 SSH 连接会 reset，
+      # 所以用 ControlMaster 复用一条连接。
+      - name: Activate release on NAS
         id: activate
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          NAS_HOST: ${{ secrets.NAS_HOST || secrets.NAS_DEPLOY_HOST }}
+          NAS_PORT: ${{ secrets.NAS_PORT || '22' }}
+          NAS_USER: ${{ secrets.NAS_USER || secrets.NAS_DEPLOY_USER }}
+          NAS_PATH: ${{ secrets.NAS_DEPLOY_PATH }}
+          NAS_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          NAS_KEY_FALLBACK: ${{ secrets.NAS_DEPLOY_SSH_PRIVATE_KEY }}
+          NAS_KNOWN_HOSTS: ${{ secrets.NAS_DEPLOY_KNOWN_HOSTS }}
+          REPO: ${{ github.repository }}
           RELEASE_ID: ${{ github.sha }}
         run: |
+          set -euo pipefail
           SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
           DEPLOY_PORT="${DEPLOY_PORT:-2232}"
-          ssh -p "$DEPLOY_PORT" $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -euo pipefail
-            test -f '$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html'
-            # jar 由服务器自己构建：GitHub 到服务器的上行只有 ~20KB/s，98MB 的 jar
-            # 从 CI 侧传不过来；codeload 拉源码实测可用，Maven 依赖走公网（3-14MB/s）。
-            mkdir -p '$DEPLOY_PATH/.deploy/$RELEASE_ID/src'
-            curl -fsSL --retry 3 --retry-all-errors --max-time 180 \
-              'https://codeload.github.com/${{ github.repository }}/tar.gz/$RELEASE_ID' \
-              | tar -xz -C '$DEPLOY_PATH/.deploy/$RELEASE_ID/src' --strip-components=1
-            # 构建用 maven 镜像（Docker Hub 直连不通，从可用镜像源补）
-            docker image inspect maven:3.8-eclipse-temurin-8 >/dev/null 2>&1 || {
-              docker pull docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8
-              docker tag docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8 maven:3.8-eclipse-temurin-8
-            }
-            # Maven 本地仓库放命名卷，第二次部署起只下增量依赖
-            docker volume create wechat-m2 >/dev/null
-            docker run --rm -v wechat-m2:/root/.m2 \
-              -v '$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api:/src' -w /src \
-              maven:3.8-eclipse-temurin-8 mvn -q -B -DskipTests package
-            # 基础镜像缺失时从可用的镜像源补（服务器上 Docker Hub 直连不通）
-            docker image inspect eclipse-temurin:8-jre-jammy >/dev/null 2>&1 || {
-              docker pull docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy
-              docker tag docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy eclipse-temurin:8-jre-jammy
-            }
-            # 先构建镜像（失败时线上仍是旧版本，不受影响），保留上一个镜像用于回滚
-            mkdir -p '$DEPLOY_PATH/.deploy/$RELEASE_ID/api'
-            cp '$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api/target/wx-api.jar' \
-               '$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar'
-            cd '$DEPLOY_PATH/.deploy/$RELEASE_ID/api'
-            cp '$DEPLOY_PATH/Dockerfile' .
-            docker tag wechat-admin:latest wechat-admin:previous 2>/dev/null || true
-            docker build -q -t 'wechat-admin:$RELEASE_ID' -t wechat-admin:latest .
-            # 迁移期一次性：停掉 systemd 版服务释放 18088 端口，之后这里就是 no-op
-            if systemctl cat wechat-admin >/dev/null 2>&1; then
-              systemctl stop wechat-admin || true
-              systemctl disable wechat-admin || true
+          TARGET="$DEPLOY_USER@$DEPLOY_HOST"
+
+          # NAS 私钥和 known_hosts 经 stdin 放到跳板机临时目录，不出现在命令行/进程表；
+          # 远端脚本结束（含失败）时整个目录会被删掉。
+          # 两把候选钥匙：仓库级 DEPLOY_SSH_KEY（NAS 的 authorized_keys 装的是它）优先，
+          # 环境级 NAS_DEPLOY_SSH_PRIVATE_KEY 兜底；known_hosts 有就带上，没有走 accept-new。
+          if [ -n "${NAS_KEY:-}" ]; then
+            printf '%s\n' "$NAS_KEY" | ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+              "umask 077; mkdir -p ~/.wechat-deploy; cat > ~/.wechat-deploy/nas_key"
+          fi
+          if [ -n "${NAS_KEY_FALLBACK:-}" ] && [ "$NAS_KEY_FALLBACK" != "${NAS_KEY:-}" ]; then
+            printf '%s\n' "$NAS_KEY_FALLBACK" | ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+              "umask 077; mkdir -p ~/.wechat-deploy; cat > ~/.wechat-deploy/nas_key2"
+          fi
+          if [ -n "${NAS_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$NAS_KNOWN_HOSTS" | ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+              "umask 077; mkdir -p ~/.wechat-deploy; cat > ~/.wechat-deploy/known_hosts"
+          fi
+
+          ssh -p "$DEPLOY_PORT" $SSH_OPTS "$TARGET" \
+            "RELEASE_ID='$RELEASE_ID' REPO='$REPO' DEPLOY_PATH='$DEPLOY_PATH' NAS_HOST='$NAS_HOST' NAS_PORT='$NAS_PORT' NAS_USER='$NAS_USER' NAS_PATH='$NAS_PATH' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          KEYDIR="$HOME/.wechat-deploy"
+          NAS_KEY="$KEYDIR/nas_key"
+          KNOWN="$KEYDIR/known_hosts"
+          NAS_SSH_COMMON="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ControlMaster=auto -o ControlPath=$KEYDIR/cm -o ControlPersist=10m"
+
+          # 注意：本脚本本身就是从 stdin 喂给 bash 的，普通 ssh 调用必须 </dev/null，
+          # 否则内层 ssh 会把还没执行的脚本当自己的 stdin 转发给 NAS，脚本会被截断。
+          # 需要传数据的调用（docker load/build）用 nas_ssh_pipe，它的 stdin 是管道。
+          nas_ssh() {
+            ssh -i "$NAS_KEY" -p "$NAS_PORT" $NAS_SSH_COMMON "$NAS_USER@$NAS_HOST" "$@" < /dev/null
+          }
+          nas_ssh_pipe() {
+            ssh -i "$NAS_KEY" -p "$NAS_PORT" $NAS_SSH_COMMON "$NAS_USER@$NAS_HOST" "$@"
+          }
+          cleanup() {
+            ssh -o ControlPath="$KEYDIR/cm" -O exit "$NAS_USER@$NAS_HOST" >/dev/null 2>&1 < /dev/null || true
+            rm -rf "$KEYDIR"
+          }
+          trap cleanup EXIT
+
+          echo '== 1/7 跳板机构建 jar =='
+          test -f "$DEPLOY_PATH/.deploy/$RELEASE_ID/web/index.html"
+          mkdir -p "$DEPLOY_PATH/.deploy/$RELEASE_ID/src"
+          # 源码由跳板机自己从 codeload 拉：runner 上传只有 ~20KB/s，98MB jar 传不过来。
+          # Maven 依赖走公网（实测 3-14MB/s），本地仓库放命名卷，第二次起只下增量。
+          curl -fsSL --retry 3 --retry-all-errors --max-time 180 \
+            "https://codeload.github.com/$REPO/tar.gz/$RELEASE_ID" \
+            | tar -xz -C "$DEPLOY_PATH/.deploy/$RELEASE_ID/src" --strip-components=1
+          docker image inspect maven:3.8-eclipse-temurin-8 >/dev/null 2>&1 || {
+            docker pull docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8
+            docker tag docker.m.daocloud.io/library/maven:3.8-eclipse-temurin-8 maven:3.8-eclipse-temurin-8
+          }
+          docker volume create wechat-m2 >/dev/null
+          docker run --rm -v wechat-m2:/root/.m2 \
+            -v "$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api:/src" -w /src \
+            maven:3.8-eclipse-temurin-8 mvn -q -B -DskipTests package
+          mkdir -p "$DEPLOY_PATH/.deploy/$RELEASE_ID/api"
+          cp "$DEPLOY_PATH/.deploy/$RELEASE_ID/src/api/target/wx-api.jar" \
+             "$DEPLOY_PATH/.deploy/$RELEASE_ID/api/wx-api.jar"
+          cp "$DEPLOY_PATH/Dockerfile" "$DEPLOY_PATH/.deploy/$RELEASE_ID/api/Dockerfile"
+
+          echo '== 2/7 校验 NAS SSH =='
+          remote_ok=0
+          if [ -s "$KEYDIR/nas_key" ] && nas_ssh true 2>/dev/null; then
+            remote_ok=1
+          elif [ -s "$KEYDIR/nas_key2" ]; then
+            NAS_KEY="$KEYDIR/nas_key2"
+            if nas_ssh true 2>/dev/null; then remote_ok=1; fi
+          fi
+          if [ "$remote_ok" -ne 1 ]; then
+            echo "::error::跳板机无法 SSH 登录 NAS（$NAS_USER@$NAS_HOST:$NAS_PORT）：检查 NAS 的 authorized_keys / NAS_DEPLOY_SSH_PRIVATE_KEY"
+            exit 1
+          fi
+          # 日志目录必须可写，否则等 jar 传完、镜像构建完才失败就太晚了
+          if ! nas_ssh "mkdir -p '$NAS_PATH/logs' && test -w '$NAS_PATH/logs'"; then
+            echo "::error::NAS 上无法创建/写入 NAS_DEPLOY_PATH/logs（$NAS_PATH）：检查 secret 指向的路径"
+            exit 1
+          fi
+
+          echo '== 3/7 探测 NAS docker =='
+          DOCKER=$(nas_ssh 'if /usr/local/bin/docker info >/dev/null 2>&1; then echo /usr/local/bin/docker; elif sudo -n /usr/local/bin/docker info >/dev/null 2>&1; then echo "sudo -n /usr/local/bin/docker"; elif docker info >/dev/null 2>&1; then echo docker; elif sudo -n docker info >/dev/null 2>&1; then echo "sudo -n docker"; else echo NONE; fi' | tail -1)
+          if [ -z "$DOCKER" ] || [ "$DOCKER" = 'NONE' ]; then
+            echo '::error::NAS 上无法使用 docker（不在 docker 组且 sudo -n 不可用）'
+            exit 1
+          fi
+
+          echo '== 4/7 准备基础镜像 =='
+          if ! nas_ssh "$DOCKER image inspect eclipse-temurin:8-jre-jammy >/dev/null 2>&1"; then
+            echo 'NAS 缺少 eclipse-temurin:8-jre-jammy，先试镜像源（一次性）'
+            if nas_ssh "$DOCKER pull docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy" \
+               && nas_ssh "$DOCKER tag docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy eclipse-temurin:8-jre-jammy"; then
+              echo '基础镜像拉取完成'
+            else
+              echo '镜像源拉取失败，改为从跳板机导入'
+              docker image inspect eclipse-temurin:8-jre-jammy >/dev/null 2>&1 || {
+                docker pull docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy
+                docker tag docker.m.daocloud.io/library/eclipse-temurin:8-jre-jammy eclipse-temurin:8-jre-jammy
+              }
+              docker save eclipse-temurin:8-jre-jammy | gzip -1 | nas_ssh_pipe "gunzip | $DOCKER load"
             fi
-            # 以 container 形式启动（只有一个容器，不用 compose）：
-            # host 网络保住 127.0.0.1:18088 和宿主机 /etc/hosts 的 dsm.bleem.site 解析；
-            # 不再挂 env 文件：PROFILE_ACTIVE 在这里直接传，其余业务配置（数据库/Redis/
-            # MQTT/小程序开关等）全部来自 Nacos（NACOS_REMOTE_FIRST=true 覆盖本地默认值）。
-            # --memory 接替原 systemd 的 MemoryMax；日志挂宿主机 ./logs。
-            start_container() {
-              docker rm -f wechat-admin >/dev/null 2>&1 || true
-              docker run -d --name wechat-admin \
-                --network host \
-                --restart unless-stopped \
-                -e PROFILE_ACTIVE=prod \
-                -e NACOS_REMOTE_FIRST=true \
-                -v '$DEPLOY_PATH/logs:/app/logs' \
-                --memory 720m --memory-swap 720m \
-                --stop-timeout 30 \
+          fi
+
+          echo '== 5/7 在 NAS 上构建镜像并启动 =='
+          # 保留当前 latest 作回滚点；build 成功后才把 latest 指到新镜像
+          nas_ssh "$DOCKER tag wechat-admin:latest wechat-admin:previous >/dev/null 2>&1 || true"
+          # 只传构建上下文（Dockerfile + 98MB jar），镜像在 NAS 上构建；不传整个镜像
+          tar -C "$DEPLOY_PATH/.deploy/$RELEASE_ID/api" -cf - Dockerfile wx-api.jar \
+            | gzip -1 \
+            | nas_ssh_pipe "gunzip | $DOCKER build -q -t wechat-admin:$RELEASE_ID -t wechat-admin:latest -"
+
+          # host 网络 + SERVER_ADDRESS=0.0.0.0：application-prod.yml 默认只绑 127.0.0.1，
+          # 不覆盖的话跳板机上的 nginx 连不进来。其余配置全部来自 Nacos（NAS 本机就能访问）。
+          run_container() {
+            nas_ssh "set -e
+              mkdir -p '$NAS_PATH/logs'
+              $DOCKER rm -f wechat-admin >/dev/null 2>&1 || true
+              $DOCKER run -d --name wechat-admin --network host --restart unless-stopped \
+                -e PROFILE_ACTIVE=prod -e NACOS_REMOTE_FIRST=true -e SERVER_ADDRESS=0.0.0.0 \
+                -v '$NAS_PATH/logs:/app/logs' \
+                --memory 720m --memory-swap 720m --stop-timeout 30 \
                 --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 \
-                wechat-admin:latest
-            }
-            start_container
-            ready=0
-            for i in \$(seq 1 30); do
-              code=\$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:18088/wx/notify/deploy-success' -X POST \
-                -H 'Content-Type: application/json' -H 'X-Notify-Secret: x' -d '{}' || true)
-              if [ \"\$code\" != '000' ] && [ -n \"\$code\" ]; then ready=1; break; fi
-              sleep 2
-            done
-            if [ \"\$ready\" -ne 1 ]; then
-              echo 'new container did not become ready, rolling back to previous image'
-              docker logs --tail 100 wechat-admin || true
-              if docker image inspect wechat-admin:previous >/dev/null 2>&1; then
-                docker tag wechat-admin:previous wechat-admin:latest
-                start_container
-              fi
-              exit 1
+                wechat-admin:$1"
+          }
+          run_container "$RELEASE_ID"
+
+          echo '== 6/7 等待 NAS 容器就绪 =='
+          # 推送网关按密钥查 wx_account 才返回 401，body 里出现 code=401 说明
+          # 应用已启动且 MySQL 连接正常，比只看 HTTP 状态码更严格。
+          ready=0
+          for i in $(seq 1 60); do
+            body=$(curl -s -m 3 -X POST "http://$NAS_HOST:18088/wx/notify/deploy-success" \
+              -H 'Content-Type: application/json' -H 'X-Notify-Secret: x' -d '{}' || true)
+            if printf '%s' "$body" | grep -Eq '"code"[[:space:]]*:[[:space:]]*401'; then
+              ready=1; break
             fi
-            # 后端就绪后才切换前端，失败时新旧两边都保持原样
-            rm -rf '$DEPLOY_PATH/web.previous'
-            test ! -e '$DEPLOY_PATH/web' || mv '$DEPLOY_PATH/web' '$DEPLOY_PATH/web.previous'
-            mv '$DEPLOY_PATH/.deploy/$RELEASE_ID/web' '$DEPLOY_PATH/web'
-            # 清理一周前的旧镜像层，防止磁盘被每次部署的 jar 堆满
-            docker image prune -f --filter 'until=168h' >/dev/null || true
-            rm -rf '$DEPLOY_PATH/.deploy/$RELEASE_ID'"
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo '::error::NAS 容器 120s 内未就绪，回滚 NAS 镜像（跳板机旧容器继续服务）'
+            nas_ssh "$DOCKER logs --tail 100 wechat-admin || true"
+            if nas_ssh "$DOCKER image inspect wechat-admin:previous >/dev/null 2>&1"; then
+              nas_ssh "$DOCKER tag wechat-admin:previous wechat-admin:latest"
+              run_container latest || true
+            else
+              nas_ssh "$DOCKER rm -f wechat-admin >/dev/null 2>&1 || true"
+            fi
+            exit 1
+          fi
+          echo 'NAS 容器已就绪（应用 + MySQL 均正常）'
+
+          echo '== 7/7 切换 nginx、移除旧容器、更新前端 =='
+          NGINX_CONF=/usr/local/nginx/bleem-nginx/https_wechat.conf
+          NGINX_BIN=/usr/local/nginx/sbin/nginx
+          UPSTREAM="http://$NAS_HOST:18088"
+          BACKUP=''
+          if grep -q "proxy_pass $UPSTREAM;" "$NGINX_CONF" 2>/dev/null; then
+            echo 'nginx 已指向 NAS'
+          elif grep -q 'proxy_pass http://127.0.0.1:18088;' "$NGINX_CONF"; then
+            BACKUP="$NGINX_CONF.bak-$(date +%Y%m%d%H%M%S)"
+            cp -a "$NGINX_CONF" "$BACKUP"
+            sed -i "s#proxy_pass http://127.0.0.1:18088;#proxy_pass $UPSTREAM;#" "$NGINX_CONF"
+            echo "nginx /wx/ 改用 $UPSTREAM"
+          else
+            echo "::error::$NGINX_CONF 的 /wx/ 反代目标不是 127.0.0.1:18088 也不是 $UPSTREAM，未切换"
+            exit 1
+          fi
+          # 无论这次有没有改文件都重载一次：上一轮可能改了文件但没来得及 reload
+          if ! "$NGINX_BIN" -t; then
+            [ -z "$BACKUP" ] || cp -a "$BACKUP" "$NGINX_CONF"
+            echo '::error::nginx -t 失败，已还原配置；跳板机旧容器继续服务'
+            exit 1
+          fi
+          "$NGINX_BIN" -s reload
+
+          # 每次部署都走公网 nginx 链路验证一次（--resolve 到本机，避开 DNS 回环）；
+          # 失败时如果跳板机旧容器还在，就把反代切回去，继续用旧版本服务。
+          vok=0
+          for i in $(seq 1 10); do
+            vbody=$(curl -s -m 5 --resolve 'wechat.bleem.site:443:127.0.0.1' \
+              -X POST 'https://wechat.bleem.site/wx/notify/deploy-success' \
+              -H 'Content-Type: application/json' -H 'X-Notify-Secret: x' -d '{}' || true)
+            if printf '%s' "$vbody" | grep -Eq '"code"[[:space:]]*:[[:space:]]*401'; then
+              vok=1; break
+            fi
+            sleep 2
+          done
+          if [ "$vok" -ne 1 ]; then
+            if docker ps -a --format '{{.Names}}' | grep -qx wechat-admin; then
+              sed -i "s#proxy_pass $UPSTREAM;#proxy_pass http://127.0.0.1:18088;#" "$NGINX_CONF"
+              "$NGINX_BIN" -s reload || true
+              echo '::error::经 nginx 访问 NAS 失败，已切回跳板机旧容器'
+            else
+              [ -z "$BACKUP" ] || cp -a "$BACKUP" "$NGINX_CONF"
+              "$NGINX_BIN" -s reload || true
+              echo '::error::经 nginx 访问 NAS 失败（跳板机已无旧容器可回退）'
+            fi
+            exit 1
+          fi
+          echo '经 nginx 探测 NAS 成功'
+
+          # 到这里 NAS 已接管，跳板机旧容器可以退场
+          if docker ps -a --format '{{.Names}}' | grep -qx wechat-admin; then
+            docker rm -f wechat-admin >/dev/null 2>&1 || true
+            echo '跳板机旧容器已移除'
+          fi
+
+          # 前端仍由跳板机 nginx 提供，后端就绪后再换
+          rm -rf "$DEPLOY_PATH/web.previous"
+          test ! -e "$DEPLOY_PATH/web" || mv "$DEPLOY_PATH/web" "$DEPLOY_PATH/web.previous"
+          mv "$DEPLOY_PATH/.deploy/$RELEASE_ID/web" "$DEPLOY_PATH/web"
+
+          # 清理一周前的旧镜像层，防止磁盘被每次部署的 jar 堆满
+          docker image prune -f --filter 'until=168h' >/dev/null || true
+          nas_ssh "$DOCKER image prune -f --filter 'until=168h' >/dev/null || true" || true
+          rm -rf "$DEPLOY_PATH/.deploy/$RELEASE_ID"
+          echo "部署完成：release ${RELEASE_ID:0:7}"
+          REMOTE
 
   # 把每次部署的结果以纯文本发布到 MQTT（主题 github/wechat-admin），格式与微信部署通知一致。
   # 独立跑在 GitHub 托管 runner 上，不依赖 NAS runner 的 Python 环境；
