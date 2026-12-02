@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import me.chanjar.weixin.common.error.WxErrorException;
 import site.bleem.wechat.modules.wx.entity.WxUser;
+import site.bleem.wechat.modules.wx.form.WxUserEditForm;
 
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,18 @@ public interface WxUserService extends IService<WxUser> {
      * @param appid  公众号appid
      */
     void updateRemark(String openid, String remark, String appid) throws WxErrorException;
+
+    /**
+     * 运营台手工编辑粉丝资料（运营台「编辑」弹窗）。
+     *
+     * remark 与 {@link #updateRemark} 一样同步到微信（先调微信成功再写库）；
+     * nickname/sex/city/province/country/phone 微信没有运营写入接口，只写本地库。
+     * 这几个字段按表单实际值精确写入（允许清空），与同步时的「空值跳过」是两回事。
+     *
+     * @param form   表单，openid 必填
+     * @param appid  公众号appid，remark 同步微信时用
+     */
+    void updateEditable(WxUserEditForm form, String appid) throws WxErrorException;
 
     /**
      * 取消关注，更新关注状态

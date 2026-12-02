@@ -8,6 +8,7 @@ import site.bleem.wechat.common.utils.Query;
 import site.bleem.wechat.config.TaskExcutor;
 import site.bleem.wechat.modules.wx.dao.WxUserMapper;
 import site.bleem.wechat.modules.wx.entity.WxUser;
+import site.bleem.wechat.modules.wx.form.WxUserEditForm;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
@@ -91,7 +92,9 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
 				return null;
 			}
 			WxUser user = new WxUser(userWxInfo,appid);
-			this.saveOrUpdate(user);
+			// 走 updateOrInsert（空值跳过）而不是 saveOrUpdate：微信对没设置的 remark 返回
+			// 空串，saveOrUpdate 会把它当有效值写进去，冲掉运营在后台填的备注。
+			this.updateOrInsert(user);
 			return user;
 		} catch (Exception e) {
 			logger.error("更新用户信息失败,openid:{}",openid);
@@ -162,6 +165,36 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
         this.update(new UpdateWrapper<WxUser>().eq("openid", openid).set("remark", value));
     }
 
+    /**
+     * 运营台手工编辑粉丝资料（粉丝列表「编辑」弹窗）。
+     * <p>
+     * remark 走 {@link #updateRemark}（先调微信成功再写库，顺序反了会留下微信侧不存在的备注）；
+     * nickname/sex/city/province/country/phone 微信没有运营写入接口，只写本地库。
+     * <p>
+     * 两类字段更新语义不同，别混淆：
+     * 这里是「按表单实际值精确写入」（运营清空就写空），同步走的是 {@link #updateOrInsert}
+     * 的「空值跳过」。正因为同步会跳空，运营填的这些值才不会被微信的空串冲掉。
+     */
+    @Override
+    public void updateEditable(WxUserEditForm form, String appid) throws WxErrorException {
+        Assert.hasText(form.getOpenid(), "openid不得为空");
+        // 备注只在真变化时才调微信：改城市/手机号不该被一次微信抖动连带失败
+        String remark = form.getRemark() == null ? "" : form.getRemark().trim();
+        WxUser current = this.getById(form.getOpenid());
+        String currentRemark = current == null || current.getRemark() == null ? "" : current.getRemark();
+        if (!currentRemark.equals(remark)) {
+            this.updateRemark(form.getOpenid(), remark, appid);
+        }
+
+        this.update(new UpdateWrapper<WxUser>().eq("openid", form.getOpenid())
+                .set("nickname", form.getNickname())
+                .set("sex", form.getSex())
+                .set("city", form.getCity())
+                .set("province", form.getProvince())
+                .set("country", form.getCountry())
+                .set("phone", form.getPhone()));
+    }
+
     @Override
     public void unsubscribe(String openid) {
         userMapper.unsubscribe(openid);
@@ -226,7 +259,12 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
 				}
 				if(wxMpUsers!=null && !wxMpUsers.isEmpty()){
 					List<WxUser> wxUsers=wxMpUsers.parallelStream().map(item->new WxUser(item,appid)).collect(Collectors.toList());
-					this.saveOrUpdateBatch(wxUsers);
+					// 逐条 updateOrInsert（空值跳过）而不是 saveOrUpdateBatch：MyBatis-Plus 默认
+					// NOT_NULL 策略只跳 null 不跳空串，微信对没设置的 remark 返回 ""，会把运营
+					// 后台填的备注冲掉。updateOrInsert 按 hasText 逐字段判断，空串一并跳过。
+					for (WxUser wxUser : wxUsers) {
+						this.updateOrInsert(wxUser);
+					}
 				}
 			});
 			start=end;

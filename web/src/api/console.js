@@ -16,6 +16,8 @@ export const api = {
   followers: (params) => http.get('/manage/wxUser/list', { params }),
   syncFollowers: () => http.post('/manage/wxUser/syncWxUsers'),
   setFollowerRemark: (data) => http.post('/manage/wxUser/updateRemark', data),
+  // 编辑粉丝资料：remark 同步微信，nickname/sex/city/province/country/phone 只写本地库
+  updateFollower: (data) => http.post('/manage/wxUser/save', data),
   tags: () => http.get('/manage/wxUserTags/list'),
   saveTag: (data) => http.post('/manage/wxUserTags/save', data),
   deleteTag: (id) => http.post(`/manage/wxUserTags/delete/${id}`),

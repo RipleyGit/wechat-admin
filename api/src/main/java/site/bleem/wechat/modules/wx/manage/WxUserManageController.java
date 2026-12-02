@@ -3,6 +3,7 @@ package site.bleem.wechat.modules.wx.manage;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.entity.WxUser;
+import site.bleem.wechat.modules.wx.form.WxUserEditForm;
 import site.bleem.wechat.modules.wx.form.WxUserRemarkForm;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 import site.bleem.wechat.modules.wx.service.WxUserTagsService;
@@ -127,6 +128,23 @@ public class WxUserManageController {
             return R.error("备注长度不得超过30个字符");
         }
         userService.updateRemark(form.getOpenid(), remark, appid);
+        return R.ok();
+    }
+
+    /**
+     * 编辑粉丝资料（运营台粉丝列表「编辑」弹窗）。
+     * <p>
+     * remark 会同步到微信公众平台，nickname/sex/city/province/country/phone 只写本地库
+     * （微信没有运营写入这些字段的接口）。具体见 WxUserService.updateEditable。
+     */
+    @PostMapping("/save")
+    @RequiresPermissions("wx:wxuser:save")
+    @ApiOperation(value = "编辑粉丝资料")
+    public R save(@CookieValue String appid, @RequestBody WxUserEditForm form) throws WxErrorException {
+        if (!StringUtils.hasText(form.getOpenid())) {
+            return R.error("openid不得为空");
+        }
+        userService.updateEditable(form, appid);
         return R.ok();
     }
 
