@@ -5,6 +5,7 @@ import io.swagger.annotations.ApiOperation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,16 +37,22 @@ public class MiniLinkController {
 
     private final MiniLinkService miniLinkService;
 
+    /**
+     * 跳网页授权。默认 snsapi_userinfo；scope=base 时走静默的 snsapi_base
+     * （用户拒绝 userinfo 后由 callback 转过来）。
+     */
     @GetMapping("/start")
-    @ApiOperation(value = "跳转服务号网页授权（snsapi_base）")
-    public void start(@RequestParam String ticket, HttpServletResponse response) throws IOException {
+    @ApiOperation(value = "跳转服务号网页授权")
+    public void start(@RequestParam String ticket,
+                      @RequestParam(required = false) String scope,
+                      HttpServletResponse response) throws IOException {
         if (!TICKET.matcher(ticket).matches()) {
             writeHtml(response, MiniLinkService.STATUS_EXPIRED, null);
             return;
         }
         String url;
         try {
-            url = miniLinkService.buildAuthorizeUrl(ticket);
+            url = miniLinkService.buildAuthorizeUrl(ticket, "base".equals(scope));
         } catch (Exception e) {
             // switchoverTo 找不到公众号配置时抛运行时异常，别让 web-view 里出现 500 堆栈页
             log.error("[小程序关联] 生成网页授权地址失败 ticket={}", ticket, e);
@@ -63,9 +70,15 @@ public class MiniLinkController {
     @ApiOperation(value = "网页授权回调")
     public void callback(@RequestParam(required = false) String code,
                          @RequestParam(required = false) String state,
+                         @RequestParam(required = false) String scope,
                          HttpServletResponse response) throws IOException {
         if (state == null || !TICKET.matcher(state).matches()) {
             writeHtml(response, MiniLinkService.STATUS_EXPIRED, null);
+            return;
+        }
+        // 用户拒绝 snsapi_userinfo 时微信只带 state 不带 code：退回静默授权，照样能关联
+        if (!StringUtils.hasText(code) && !"base".equals(scope)) {
+            response.sendRedirect(miniLinkService.silentStartUrl(state));
             return;
         }
         String status;

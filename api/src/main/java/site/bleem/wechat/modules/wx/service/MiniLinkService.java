@@ -3,6 +3,7 @@ package site.bleem.wechat.modules.wx.service;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.extern.slf4j.Slf4j;
+import me.chanjar.weixin.common.bean.WxOAuth2UserInfo;
 import me.chanjar.weixin.common.bean.oauth2.WxOAuth2AccessToken;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
@@ -33,8 +34,9 @@ import java.util.UUID;
  * 服务号自己那边拿。两条通道，都以一次性 ticket 把「哪个小程序用户」带过去：
  *
  * <ol>
- *     <li>网页授权：小程序 web-view 打开 /wx/miniLink/start?ticket=，跳 snsapi_base
- *     静默授权，回调里 code 换服务号 openid。已关注的用户全程无感。</li>
+ *     <li>网页授权：小程序 web-view 打开 /wx/miniLink/start?ticket=，跳 snsapi_userinfo
+ *     授权（用户确认一次，顺带拿头像昵称），回调里 code 换服务号 openid。用户拒绝就退回
+ *     snsapi_base 静默授权，关联照常完成。</li>
  *     <li>带参二维码：场景值 link_&lt;ticket&gt;。未关注的用户扫码关注触发 subscribe，
  *     已关注的扫码触发 SCAN，事件里的 FromUser 就是服务号 openid。</li>
  * </ol>
@@ -84,6 +86,14 @@ public class MiniLinkService {
     private String cardTitle;
 
     /**
+     * 网页授权是否先走 snsapi_userinfo，顺带拿微信头像昵称（用户会看到一次授权确认）。
+     * 用户拒绝时回调不带 code，控制器会退回 snsapi_base 再静默授权一次，关联照常完成。
+     * 关掉就只走 snsapi_base。
+     */
+    @Value("${wx.mini.link-userinfo:true}")
+    private boolean linkUserinfo;
+
+    /**
      * 签发 ticket。只接受 wx.login 的 code：本接口无鉴权，若允许直传 openid，
      * 任何人都能拿别人的 openid 去关联。
      *
@@ -129,20 +139,32 @@ public class MiniLinkService {
     }
 
     /**
-     * 网页授权跳转地址（snsapi_base，静默，不弹窗）。ticket 放在 state 里带回来。
+     * 网页授权跳转地址。ticket 放在 state 里带回来。
+     * <p>
+     * 默认 snsapi_userinfo（弹一次授权确认，拿头像昵称）；base=true 或配置关掉时
+     * 走 snsapi_base（静默，不弹窗）。base 的回调地址带 scope=base，
+     * 控制器据此区分「用户拒绝了 userinfo」和「静默授权也失败」，避免来回跳。
      *
      * @return null 表示 ticket 已过期
      */
-    public String buildAuthorizeUrl(String ticket) {
+    public String buildAuthorizeUrl(String ticket, boolean base) {
         JSONObject info = loadTicket(ticket);
         if (info == null) return null;
+        boolean silent = base || !linkUserinfo;
         wxMpService.switchoverTo(info.getString("serviceAppid"));
-        return wxMpService.getOAuth2Service()
-            .buildAuthorizationUrl(linkBaseUrl + "/miniLink/callback", "snsapi_base", ticket);
+        return wxMpService.getOAuth2Service().buildAuthorizationUrl(
+            linkBaseUrl + "/miniLink/callback" + (silent ? "?scope=base" : ""),
+            silent ? "snsapi_base" : "snsapi_userinfo", ticket);
+    }
+
+    /** 静默授权的入口地址，用户拒绝 snsapi_userinfo 后转到这里。ticket 由调用方校验过格式 */
+    public String silentStartUrl(String ticket) {
+        return linkBaseUrl + "/miniLink/start?ticket=" + ticket + "&scope=base";
     }
 
     /**
      * 网页授权回调：code 换服务号 openid 后关联。
+     * snsapi_userinfo 授权的顺带取头像昵称，关联成功后补进 wx_user 的空字段。
      *
      * @return 关联后的状态
      */
@@ -157,15 +179,48 @@ public class MiniLinkService {
         }
 
         String serviceOpenid;
+        WxOAuth2AccessToken token;
         try {
             wxMpService.switchoverTo(info.getString("serviceAppid"));
-            WxOAuth2AccessToken token = wxMpService.getOAuth2Service().getAccessToken(code);
+            token = wxMpService.getOAuth2Service().getAccessToken(code);
             serviceOpenid = token.getOpenId();
         } catch (WxErrorException e) {
             log.warn("[小程序关联] 网页授权 code 换 openid 失败 ticket={}", ticket, e);
             return STATUS_ERROR;
         }
-        return link(info, ticket, serviceOpenid);
+        String status = link(info, ticket, serviceOpenid);
+        if (STATUS_LINKED.equals(status) && token.getScope() != null
+            && token.getScope().contains("snsapi_userinfo")) {
+            fillProfileFromOauth(token, serviceOpenid);
+        }
+        return status;
+    }
+
+    /**
+     * 用网页授权拿到的头像昵称补 wx_user，只填空字段：运营后台改过的、小程序资料表单
+     * 填过的都不覆盖。失败只打日志，不影响关联结果。
+     */
+    private void fillProfileFromOauth(WxOAuth2AccessToken token, String serviceOpenid) {
+        WxOAuth2UserInfo userInfo;
+        try {
+            userInfo = wxMpService.getOAuth2Service().getUserInfo(token, "zh_CN");
+        } catch (WxErrorException e) {
+            log.warn("[小程序关联] 网页授权取用户信息失败 openid={}", serviceOpenid, e);
+            return;
+        }
+        if (userInfo == null) return;
+        if (StringUtils.hasText(userInfo.getNickname())) {
+            wxUserService.update(new UpdateWrapper<WxUser>()
+                .eq("openid", serviceOpenid)
+                .and(w -> w.isNull("nickname").or().eq("nickname", ""))
+                .set("nickname", userInfo.getNickname()));
+        }
+        if (StringUtils.hasText(userInfo.getHeadImgUrl())) {
+            wxUserService.update(new UpdateWrapper<WxUser>()
+                .eq("openid", serviceOpenid)
+                .and(w -> w.isNull("headimgurl").or().eq("headimgurl", ""))
+                .set("headimgurl", userInfo.getHeadImgUrl()));
+        }
     }
 
     /**
