@@ -3,6 +3,7 @@ package site.bleem.wechat.modules.mqtt.service.impl;
 import com.alibaba.fastjson.JSONArray;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
+import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.kefu.WxMpKefuMessage;
 import org.springframework.stereotype.Service;
@@ -13,17 +14,34 @@ import site.bleem.wechat.modules.mqtt.entity.MqttForwardRule;
 import site.bleem.wechat.modules.mqtt.entity.MqttSubscription;
 import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 见 {@link MqttForwardService}。
  *
  * 48 小时客服消息窗口：发不出去（微信返回 40003/43004 等）只记日志，
  * 不重试、不预检，已与用户确认接受这个限制。
+ *
+ * 配置类错误（IP 白名单、密钥、接口授权）是另一回事：它不会自愈，
+ * 混在窗口过期的 WARN 里会被当成噪音忽略，所以单独提到 ERROR。
  */
 @Slf4j
 @Service
 public class MqttForwardServiceImpl implements MqttForwardService {
+
+    /**
+     * 微信配置类错误码：IP 不在白名单（40164，部署换机器最常见）、
+     * AppSecret 无效（40125）、access_token 无效（40001）、接口未授权（48001）。
+     * 这些都要人改配置才能好，不会自愈。
+     */
+    private static final List<Integer> CONFIG_ERR_CODES =
+            Arrays.asList(40164, 40125, 40001, 48001);
+
+    /** WxErrorException 被上层包一层时，从 message 里取错误码（WxJava 格式：「错误代码：40164, ...」） */
+    private static final Pattern ERR_CODE_PATTERN = Pattern.compile("错误代码：(\\d+)");
 
     private final MqttSubscriptionMapper subscriptionMapper;
     private final MqttForwardRuleMapper forwardRuleMapper;
@@ -79,11 +97,34 @@ public class MqttForwardServiceImpl implements MqttForwardService {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
             } catch (Exception e) {
-                // 最常见原因是 48 小时客服消息窗口已过期；按约定不重试，只记日志
-                log.warn("[MQTT转发] 发送客服消息失败 openid={} topic={}：{}",
-                        openid, sub.getTopic(), e.getMessage());
+                logSendFailure(openid, sub, e);
             }
         }
+    }
+
+    /**
+     * 配置类错误记 ERROR（需人工处理），其余按 WARN 处理。
+     * WARN 里绝大多数是 48 小时客服消息窗口已过期，按约定不重试、只记日志。
+     */
+    private void logSendFailure(String openid, MqttSubscription sub, Exception e) {
+        if (CONFIG_ERR_CODES.contains(extractErrCode(e))) {
+            log.error("[MQTT转发] 发送客服消息失败（配置错误，需人工检查公众号 IP 白名单/密钥）"
+                    + " openid={} appid={} topic={}：{}", openid, sub.getAppid(), sub.getTopic(), e.getMessage());
+        } else {
+            log.warn("[MQTT转发] 发送客服消息失败 openid={} appid={} topic={}：{}",
+                    openid, sub.getAppid(), sub.getTopic(), e.getMessage());
+        }
+    }
+
+    /** 取不到错误码返回 -1，按普通失败记 WARN */
+    private static int extractErrCode(Exception e) {
+        if (e instanceof WxErrorException) {
+            return ((WxErrorException) e).getError().getErrorCode();
+        }
+        String message = e.getMessage();
+        if (!StringUtils.hasText(message)) return -1;
+        Matcher matcher = ERR_CODE_PATTERN.matcher(message);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
     }
 
     /** 转发内容：别名/topic 作标题，payload 原文作正文，和部署通知同风格 */
