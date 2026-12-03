@@ -272,8 +272,9 @@ public class MqttConnectionServiceImpl implements MqttConnectionService {
             public void messageArrived(String topic, MqttMessage message) {
                 String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
                 int qos = message.getQos();
+                boolean retained = message.isRetained();
                 // 不在 Paho 回调线程里干活：转发要调微信接口，阻塞会让后续消息收不到
-                callbackExecutor.execute(() -> handleMessage(topic, qos, payload));
+                callbackExecutor.execute(() -> handleMessage(topic, qos, payload, retained));
             }
 
             @Override
@@ -299,11 +300,20 @@ public class MqttConnectionServiceImpl implements MqttConnectionService {
         return options;
     }
 
-    private void handleMessage(String topic, int qos, String payload) {
+    /**
+     * retained=true 是订阅时 broker 重放的保留消息（每次重启/重连都会再来一遍），
+     * 不是新消息。照常推给 SSE 实时页，但不转发微信：客服消息有下行条数上限（45047），
+     * 重放会把额度白白耗光。
+     */
+    private void handleMessage(String topic, int qos, String payload, boolean retained) {
         try {
             sseService.broadcast("in", topic, qos, payload);
         } catch (Exception e) {
             log.error("[MQTT] SSE 广播失败 topic={}", topic, e);
+        }
+        if (retained) {
+            log.info("[MQTT] 跳过转发订阅时重放的保留消息 topic={}", topic);
+            return;
         }
         try {
             forwardService.onMessage(topic, payload);
