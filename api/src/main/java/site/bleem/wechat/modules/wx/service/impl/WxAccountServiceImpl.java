@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.extension.toolkit.SqlHelper;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.Query;
+import site.bleem.wechat.modules.wx.config.WxHttpProxyProperties;
 import site.bleem.wechat.modules.wx.dao.WxAccountMapper;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.service.WxAccountService;
@@ -43,6 +44,9 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     @Autowired
     private WxRedisOps wxRedisOps;
 
+    @Autowired
+    private WxHttpProxyProperties httpProxy;
+
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
         String name = (String) params.get("name");
@@ -58,6 +62,9 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     @PostConstruct
     public void loadWxMpConfigStorages(){
         log.info("加载公众号配置...");
+        if (httpProxy.isEnabled()) {
+            log.info("调微信 API 走出站代理 {}:{}", httpProxy.getHost(), httpProxy.getPort());
+        }
         List<WxAccount> accountList = this.list();
         if (accountList == null || accountList.isEmpty()) {
             log.info("未读取到公众号配置，请在管理后台添加");
@@ -144,6 +151,12 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
         configStorage.setSecret(entity.getSecret());
         configStorage.setToken(entity.getToken());
         configStorage.setAesKey(entity.getAesKey());
+        // WxMpServiceImpl 只在注册第一个账号时按它的配置建一次 HttpClient（initHttp），
+        // 所以每个账号都要带上同一份代理，不能只配某一个。改代理需要重启生效
+        if (httpProxy.isEnabled()) {
+            configStorage.setHttpProxyHost(httpProxy.getHost());
+            configStorage.setHttpProxyPort(httpProxy.getPort());
+        }
         return configStorage;
     }
 

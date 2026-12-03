@@ -17,3 +17,11 @@ springfox:
     documentation:
         swagger-ui:
             enabled: false
+
+# 调微信 API 的出站代理：跳板机 ZeroTier 地址上的 tinyproxy（api/deploy/tinyproxy.conf）。
+# NAS 出口是动态 IP，进不了公众号 IP 白名单，经跳板机出去后出口固定为它的公网 IP。
+# Nacos 里配了 wx.http-proxy 会覆盖这里；要临时直连，设 WX_HTTP_PROXY_HOST 为空串
+wx:
+    http-proxy:
+        host: ${WX_HTTP_PROXY_HOST:10.15.140.140}
+        port: ${WX_HTTP_PROXY_PORT:8888}

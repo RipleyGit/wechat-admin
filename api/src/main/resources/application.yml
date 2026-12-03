@@ -95,6 +95,12 @@ wx:
   mp:
     # 自动回复消息发送间隔（毫秒），适当增加间隔可提升用户体验
     autoReplyInterval: 1000
+  # 调微信 API 的出站代理（WxHttpProxyProperties）。NAS 出口是动态 IP，进不了公众号
+  # IP 白名单，生产在 Nacos 里配成跳板机的 ZeroTier 地址，出口固定为跳板机公网 IP。
+  # host 留空 = 直连（本地开发）。代理端配置见 api/deploy/tinyproxy.conf
+  http-proxy:
+    host: ${WX_HTTP_PROXY_HOST:}
+    port: ${WX_HTTP_PROXY_PORT:8888}
   # 门户小程序。
   # appid 与 AppSecret 已搬到 wx_account 的 mini_appid / mini_secret 两列，
   # 在运营台「选择工作公众号 → 配置」里维护，不再用环境变量

@@ -5,12 +5,14 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import site.bleem.wechat.common.exception.RRException;
 import site.bleem.wechat.modules.wx.config.MinioProperties;
+import site.bleem.wechat.modules.wx.config.WxHttpProxyProperties;
 import site.bleem.wechat.modules.wx.entity.SysClientUserAuth;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.entity.WxUser;
@@ -21,6 +23,7 @@ import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMiniAuthService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 
+import javax.annotation.PostConstruct;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -46,6 +49,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
     private final ClientTokenSigner tokenSigner;
     private final MediaStoreService mediaStoreService;
     private final MinioProperties minioProperties;
+    private final WxHttpProxyProperties httpProxy;
 
     /** 头像在对象存储里的顶层目录 */
     private static final String AVATAR_DIR = "avatar";
@@ -54,7 +58,17 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
     /** wx_user.nickname 是 varchar(50)，type="nickname" 的输入框本身也不长 */
     private static final int NICKNAME_MAX_LENGTH = 32;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    /** jscode2session 不经 WxMpService，单独按出站代理配置建（小程序也可能开了 IP 白名单） */
+    private RestTemplate restTemplate;
+
+    @PostConstruct
+    void initRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setProxy(httpProxy.toProxy());
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        this.restTemplate = new RestTemplate(factory);
+    }
 
     @Override
     public String code2Openid(String miniAppid, String code) {
