@@ -16,4 +16,9 @@ public class PushTarget {
     private List<String> phones;
     private List<String> nicknames;
     private List<Integer> tagids;
+    /**
+     * 门户小程序 openid（wx_user.mini_openid）。子应用只知道小程序身份时用它，
+     * 由关联关系反查服务号粉丝；未关联服务号的整批 400。
+     */
+    private List<String> miniOpenids;
 }

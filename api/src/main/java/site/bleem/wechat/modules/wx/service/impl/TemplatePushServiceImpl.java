@@ -131,11 +131,13 @@ public class TemplatePushServiceImpl implements TemplatePushService {
                 || (CollectionUtils.isEmpty(targets.getOpenids())
                 && CollectionUtils.isEmpty(targets.getPhones())
                 && CollectionUtils.isEmpty(targets.getNicknames())
-                && CollectionUtils.isEmpty(targets.getTagids()))) {
+                && CollectionUtils.isEmpty(targets.getTagids())
+                && CollectionUtils.isEmpty(targets.getMiniOpenids()))) {
             throw new RRException("至少指定一个推送目标", 400);
         }
         int requested = size(targets.getOpenids()) + size(targets.getPhones())
-                + size(targets.getNicknames()) + size(targets.getTagids());
+                + size(targets.getNicknames()) + size(targets.getTagids())
+                + size(targets.getMiniOpenids());
         if (requested > MAX_RECIPIENTS) {
             throw new RRException("收件人总数 " + requested + " 超过单次上限 " + MAX_RECIPIENTS + "，请分批", 400);
         }
@@ -267,6 +269,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
             requested += targets.getNicknames().size();
             resolveByNicknames(appid, targets.getNicknames(), resolved, errors, unsubscribed);
         }
+        // 小程序 openid：经 wx_user.mini_openid 反查已关联的服务号粉丝
+        if (!CollectionUtils.isEmpty(targets.getMiniOpenids())) {
+            requested += targets.getMiniOpenids().size();
+            resolveByMiniOpenids(appid, targets.getMiniOpenids(), resolved, errors, unsubscribed);
+        }
         // tagid：群体选择，只取 subscribe=1，不参与取关失败
         if (!CollectionUtils.isEmpty(targets.getTagids())) {
             requested += targets.getTagids().size();
@@ -292,6 +299,22 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         batch.setRequestedCount(requested);
         batch.setResolvedCount(resolved.size());
         return new ArrayList<>(resolved.keySet());
+    }
+
+    private void resolveByMiniOpenids(String appid, List<String> miniOpenids,
+                                      Map<String, String> resolved, List<String> errors,
+                                      List<String> unsubscribed) {
+        List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
+                .eq("appid", appid)
+                .in("mini_openid", miniOpenids));
+        Set<String> found = fans.stream().map(WxUser::getMiniOpenid).collect(Collectors.toSet());
+        List<String> missing = miniOpenids.stream()
+                .filter(o -> !found.contains(o))
+                .collect(Collectors.toList());
+        if (!missing.isEmpty()) {
+            errors.add("以下小程序用户未关联服务号：" + String.join(", ", missing));
+        }
+        collectSubscribed(fans, resolved, unsubscribed);
     }
 
     private void resolveByOpenids(String appid, List<String> openids,
