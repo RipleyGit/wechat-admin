@@ -22,6 +22,13 @@ import java.util.Date;
 public class MsgReplyRule implements Serializable {
     private static final long serialVersionUID = 1L;
     public static final String REPLY_TYPE_FORWARD = "forward";
+
+    /** 触发类型：现有的关键词 / 关注 / 扫码 / 菜单事件回复，也是存量规则的默认值 */
+    public static final String TRIGGER_KEYWORD = "keyword";
+    /** 触发类型：粉丝发来消息、距上次真实互动超过 48 小时（窗口重开）时发送 */
+    public static final String TRIGGER_WINDOW_OPEN = "window_open";
+    /** 触发类型：会话收尾提醒，额度将尽或窗口快关闭时发送 */
+    public static final String TRIGGER_WINDOW_CLOSING = "window_closing";
     @TableId(type = IdType.AUTO)
     private Long ruleId;
     private String appid;
@@ -32,6 +39,14 @@ public class MsgReplyRule implements Serializable {
     private boolean exactMatch;
     private String matchMode;
     private String eventType;
+    /** 触发类型，见 TRIGGER_* 常量。为空按 keyword 处理 */
+    private String triggerType;
+    /** 收尾提醒：本轮已发满该值减 1 条即提醒，取值 1~4 */
+    private Integer thresholdCount;
+    /** 收尾提醒：窗口剩余不足该小时数即提醒 */
+    private Integer remindBeforeHours;
+    /** 收尾提醒：未命中时的重查间隔（分钟） */
+    private Integer recheckMinutes;
     private String replyType;
     @NotEmpty(message = "回复内容不得为空")
     private String replyContent;

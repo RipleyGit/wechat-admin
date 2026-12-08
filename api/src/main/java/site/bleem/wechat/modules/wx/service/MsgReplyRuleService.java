@@ -58,4 +58,16 @@ public interface MsgReplyRuleService extends IService<MsgReplyRule> {
      * @return 规则列表
      */
     List<MsgReplyRule> getMatchedForwardRules(String appid, String eventType, String scene);
+
+    /**
+     * 按触发类型取当前生效的规则（窗口重开欢迎语 / 会话收尾提醒）
+     *
+     * 与 {@link #getMatchedRules} 的区别：不按关键词匹配，也不要求 match_value 非空。
+     * appid 为空的历史规则视为通用规则。
+     *
+     * @param appid       公众号 appid
+     * @param triggerType {@link MsgReplyRule#TRIGGER_WINDOW_OPEN} 等
+     * @return 启用中、在生效时段内的规则，按 priority 倒序
+     */
+    List<MsgReplyRule> listByTrigger(String appid, String triggerType);
 }

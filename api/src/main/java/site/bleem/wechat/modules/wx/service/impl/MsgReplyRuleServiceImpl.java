@@ -3,6 +3,7 @@ package site.bleem.wechat.modules.wx.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import site.bleem.wechat.common.exception.RRException;
 import site.bleem.wechat.modules.wx.service.MsgReplyRuleService;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.Query;
@@ -49,12 +50,45 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
 
     @Override
     public boolean save(MsgReplyRule msgReplyRule) {
+        normalizeTrigger(msgReplyRule);
         // 新建时前端传 ruleId:null，Long 直接和 0 比较会拆箱 NPE
         Long ruleId = msgReplyRule.getRuleId();
         if (ruleId != null && ruleId > 0) {
             return msgReplyRuleMapper.updateById(msgReplyRule) > 0;
         }
         return msgReplyRuleMapper.insert(msgReplyRule) > 0;
+    }
+
+    /**
+     * 修改走的是 IService.updateById，校验得在这里补上，否则绕过 save() 就能存进非法阈值
+     */
+    @Override
+    public boolean updateById(MsgReplyRule entity) {
+        normalizeTrigger(entity);
+        return msgReplyRuleMapper.updateById(entity) > 0;
+    }
+
+    /**
+     * 触发类型的默认值与校验。
+     * <p>
+     * 微信每轮客服消息上限是 5 条，收尾提醒至少要占 1 条，所以 threshold_count 只能 1~4；
+     * 配成 5 或更大时提醒永远发不出去，保存时就挡掉，别等上线后才发现。
+     */
+    private static void normalizeTrigger(MsgReplyRule rule) {
+        String trigger = rule.getTriggerType();
+        if (!StringUtils.hasText(trigger)) {
+            trigger = MsgReplyRule.TRIGGER_KEYWORD;
+        }
+        rule.setTriggerType(trigger);
+        if (MsgReplyRule.TRIGGER_WINDOW_CLOSING.equals(trigger)) {
+            int n = rule.getThresholdCount() == null ? 4 : rule.getThresholdCount();
+            if (n < 1 || n > 4) {
+                throw new RRException("提醒阈值只能是 1~4：微信每轮客服消息上限 5 条，提醒本身占 1 条");
+            }
+            rule.setThresholdCount(n);
+            rule.setRemindBeforeHours(rule.getRemindBeforeHours() == null ? 6 : rule.getRemindBeforeHours());
+            rule.setRecheckMinutes(rule.getRecheckMinutes() == null ? 10 : rule.getRecheckMinutes());
+        }
     }
 
     /**
@@ -95,6 +129,7 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
     public List<MsgReplyRule> getMatchedRules(String appid, boolean exactMatch, String keywords) {
         LocalTime now = LocalTime.now();
         return this.getValidRules().stream()
+                .filter(rule->isTrigger(rule, MsgReplyRule.TRIGGER_KEYWORD)) // 欢迎语/收尾提醒不参与关键词匹配
                 .filter(rule->!MsgReplyRule.REPLY_TYPE_FORWARD.equals(rule.getReplyType())) // 转发规则由 MsgForwardService 处理
                 .filter(rule->!StringUtils.hasText(rule.getAppid()) || appid.equals(rule.getAppid())) // 检测是否是对应公众号的规则，如果appid为空则为通用规则
                 .filter(rule->isEffectiveAt(rule, now))
@@ -110,6 +145,29 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
                 .filter(rule->isEffectiveAt(rule, now))
                 .filter(rule->isForwardEventMatch(rule, eventType, scene))
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<MsgReplyRule> listByTrigger(String appid, String triggerType) {
+        LocalTime now = LocalTime.now();
+        return msgReplyRuleMapper.selectList(new QueryWrapper<MsgReplyRule>()
+                        .eq("status", 1)
+                        .eq("trigger_type", triggerType)
+                        .orderByDesc("priority")
+                        .orderByAsc("rule_id"))
+                .stream()
+                .filter(rule -> !StringUtils.hasText(rule.getAppid()) || appid.equals(rule.getAppid()))
+                .filter(rule -> isEffectiveAt(rule, now))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 触发类型比较。存量数据与老接口不传时为空，按 keyword 处理。
+     */
+    private static boolean isTrigger(MsgReplyRule rule, String triggerType) {
+        String actual = StringUtils.hasText(rule.getTriggerType())
+                ? rule.getTriggerType() : MsgReplyRule.TRIGGER_KEYWORD;
+        return triggerType.equals(actual);
     }
 
     /**

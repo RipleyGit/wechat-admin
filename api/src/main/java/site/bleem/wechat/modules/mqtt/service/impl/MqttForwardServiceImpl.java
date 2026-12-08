@@ -1,8 +1,10 @@
 package site.bleem.wechat.modules.mqtt.service.impl;
 
 import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
+import me.chanjar.weixin.common.api.WxConsts;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
 import me.chanjar.weixin.mp.bean.kefu.WxMpKefuMessage;
@@ -13,6 +15,8 @@ import site.bleem.wechat.modules.mqtt.dao.MqttSubscriptionMapper;
 import site.bleem.wechat.modules.mqtt.entity.MqttForwardRule;
 import site.bleem.wechat.modules.mqtt.entity.MqttSubscription;
 import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
+import site.bleem.wechat.modules.wx.entity.WxMsg;
+import site.bleem.wechat.modules.wx.service.WxMsgService;
 
 import java.util.Arrays;
 import java.util.List;
@@ -46,13 +50,16 @@ public class MqttForwardServiceImpl implements MqttForwardService {
     private final MqttSubscriptionMapper subscriptionMapper;
     private final MqttForwardRuleMapper forwardRuleMapper;
     private final WxMpService wxMpService;
+    private final WxMsgService wxMsgService;
 
     public MqttForwardServiceImpl(MqttSubscriptionMapper subscriptionMapper,
                                    MqttForwardRuleMapper forwardRuleMapper,
-                                   WxMpService wxMpService) {
+                                   WxMpService wxMpService,
+                                   WxMsgService wxMsgService) {
         this.subscriptionMapper = subscriptionMapper;
         this.forwardRuleMapper = forwardRuleMapper;
         this.wxMpService = wxMpService;
+        this.wxMsgService = wxMsgService;
     }
 
     @Override
@@ -96,9 +103,27 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             try {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
+                recordSent(sub.getAppid(), openid, content);
             } catch (Exception e) {
                 logSendFailure(openid, sub, e);
             }
+        }
+    }
+
+    /**
+     * 转发成功的消息也要进 wx_msg：它同样占用微信每轮 5 条的客服消息额度，
+     * 会话收尾提醒是按 wx_msg 里本轮出站条数计数的，漏记就会多发一条必然失败的提醒。
+     * <p>
+     * 显式带上 appid，不依赖 WxMpConfigStorageHolder——那是线程本地变量。
+     */
+    private void recordSent(String appid, String openid, String content) {
+        try {
+            WxMsg msg = WxMsg.buildOutMsg(WxConsts.KefuMsgType.TEXT, openid,
+                    new JSONObject().fluentPut("content", content));
+            msg.setAppid(appid);
+            wxMsgService.addWxMsg(msg);
+        } catch (Exception e) {
+            log.warn("[MQTT转发] 消息已发出但记录失败 openid={} appid={}", openid, appid, e);
         }
     }
 
