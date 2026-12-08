@@ -49,9 +49,8 @@
       <div class="stream-body" ref="streamBody">
         <div v-for="(m, i) in shownMessages" :key="i"
              class="bubble" :class="m.direction === 'out' ? 'bubble-out' : 'bubble-in'">
-          <div v-if="m.parseError" class="bubble-err">{{ m.parseError }}</div>
           <div class="bubble-card" :style="m.direction === 'in' ? { borderLeftColor: colorOfTopic(m.topic) } : null">
-            <div class="bubble-meta">Topic: {{ m.topic }}<span class="bubble-qos">QoS: {{ m.qos }}</span></div>
+            <div class="bubble-meta">Topic: {{ m.topic }}<span class="bubble-qos">QoS: {{ m.qos }}</span><span v-if="m.plain" class="bubble-plain">文本</span></div>
             <pre class="bubble-payload">{{ m.text }}</pre>
           </div>
           <div class="bubble-time">{{ formatTime(m.time) }}</div>
@@ -344,13 +343,14 @@ const sseConnected = ref(false)
 const streamBody = ref(null)
 let eventSource = null
 
-// JSON 模式下解析失败时保留原文，并在气泡上方给出错误提示（和设计图一致）
+// JSON 模式只做美化：payload 不是 JSON 是正常情况（GitHub 部署通知就是中文纯文本），
+// 按原文显示并标一个「文本」，不要当成错误弹红
 function render(m) {
-  if (displayFormat.value !== 'json') return { text: m.payload, parseError: '' }
+  if (displayFormat.value !== 'json') return { text: m.payload, plain: false }
   try {
-    return { text: JSON.stringify(JSON.parse(m.payload), null, 2), parseError: '' }
-  } catch (e) {
-    return { text: m.payload, parseError: String(e.message ? `SyntaxError: ${e.message}` : e) }
+    return { text: JSON.stringify(JSON.parse(m.payload), null, 2), plain: false }
+  } catch {
+    return { text: m.payload, plain: true }
   }
 }
 
@@ -498,6 +498,7 @@ onUnmounted(() => {
 .bubble-out .bubble-card { background: #07c160; color: #fff; }
 .bubble-meta { font-size: 13px; font-weight: 600; margin-bottom: 8px; display: flex; gap: 12px; }
 .bubble-qos { font-weight: 400; opacity: .7; }
+.bubble-plain { font-weight: 400; font-size: 12px; color: #97a1b4; }
 .bubble-payload { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
 .bubble-time { font-size: 12px; color: #97a1b4; margin: 2px 0 6px; }
 .bubble-err { font-size: 12px; color: #e5575a; background: #fdecec; border: 1px solid #f9d0d0; border-radius: 3px; padding: 1px 6px; margin: 4px 0; max-width: 100%; word-break: break-all; }

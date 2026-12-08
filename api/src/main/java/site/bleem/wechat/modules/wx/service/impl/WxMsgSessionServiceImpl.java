@@ -15,7 +15,11 @@ import site.bleem.wechat.modules.wx.entity.WxMsg;
 import site.bleem.wechat.modules.wx.entity.WxMsgSession;
 import site.bleem.wechat.modules.wx.service.WxMsgSessionService;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service("wxMsgSessionService")
 @RequiredArgsConstructor
@@ -26,6 +30,20 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
     /** 摘要列是 varchar(120)，留点余量 */
     private static final int SUMMARY_MAX_LENGTH = 100;
 
+    /**
+     * 会重置微信 48h 客服消息窗口的事件。用户发消息、关注、扫码、点菜单都算。
+     * <p>
+     * 微信主动推送的事件不都算互动：LOCATION（用户上报地理位置）不计入窗口，
+     * 模板消息下发结果（template_send_job_finish）、客服会话状态（kf_*）也不算。
+     * 以前这里对所有入站消息一律刷新，结果 LOCATION 把窗口无限续期：页面显示
+     * "可回复、还剩 31 小时"，真正发送时微信返回 45015（12-08 实际发生过）。
+     */
+    private static final Set<String> WINDOW_RESET_EVENTS = new HashSet<>(Arrays.asList(
+            "subscribe", "scan", "click", "view",
+            "scancode_push", "scancode_waitmsg",
+            "pic_sysphoto", "pic_photo_or_album", "pic_weixin",
+            "location_select", "user_enter_tempsession"));
+
     private final WxMsgReadMapper wxMsgReadMapper;
 
     @Override
@@ -34,8 +52,8 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
             return;
         }
         try {
-            // 入站交互重置 48h 窗口，event 也算
-            if (msg.getInOut() == WxMsg.WxMsgInOut.IN) {
+            // 只有真正的互动才重置 48h 窗口，见 WINDOW_RESET_EVENTS
+            if (msg.getInOut() == WxMsg.WxMsgInOut.IN && resetsWindow(msg)) {
                 this.baseMapper.upsertLastInTime(msg.getAppid(), msg.getOpenid(), msg.getCreateTime());
             }
             // 噪音类型不进会话列表：只有 event 的粉丝不该出现，
@@ -48,6 +66,18 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
             // 会话状态是派生数据，更新失败不能影响消息本身入库
             log.error("更新私信会话状态失败, appid={}, openid={}", msg.getAppid(), msg.getOpenid(), e);
         }
+    }
+
+    /**
+     * 是否重置 48h 窗口：非事件消息（文字、图片、语音等）一定是用户发的，算；
+     * 事件只在白名单里算。
+     */
+    static boolean resetsWindow(WxMsg msg) {
+        if (!WxConsts.XmlMsgType.EVENT.equals(msg.getMsgType())) {
+            return true;
+        }
+        String event = msg.getDetail() == null ? null : msg.getDetail().getString("event");
+        return event != null && WINDOW_RESET_EVENTS.contains(event.toLowerCase(Locale.ROOT));
     }
 
     @Override
