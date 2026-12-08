@@ -50,7 +50,20 @@
         <div v-for="(m, i) in shownMessages" :key="i"
              class="bubble" :class="m.direction === 'out' ? 'bubble-out' : 'bubble-in'">
           <div class="bubble-card" :style="m.direction === 'in' ? { borderLeftColor: colorOfTopic(m.topic) } : null">
-            <div class="bubble-meta">Topic: {{ m.topic }}<span class="bubble-qos">QoS: {{ m.qos }}</span><span v-if="m.plain" class="bubble-plain">文本</span></div>
+            <div class="bubble-meta">Topic: {{ m.topic }}<span class="bubble-qos">QoS: {{ m.qos }}</span><span v-if="m.plain" class="bubble-plain">文本</span><span v-if="m.msgId && m.direction === 'out'" class="forward-status" :title="`转发状态：${m.forwardStatusText}`"><el-tooltip placement="top">
+                <template #content>
+                  <div class="forward-tooltip">
+                    <div v-for="(status, openid) in m.forwardStatus" :key="openid" class="forward-row">
+                      <span class="forward-dot" :class="status"></span>
+                      <span class="forward-openid">{{ openid }}</span>
+                    </div>
+                    <div v-if="!Object.keys(m.forwardStatus || {}).length" class="muted">暂无转发</div>
+                  </div>
+                </template>
+                <span class="dots">
+                  <span v-for="(status, openid) in m.forwardStatus" :key="openid" class="dot-mini" :class="status" :title="openid"></span>
+                </span>
+              </el-tooltip></span></div>
             <pre class="bubble-payload">{{ m.text }}</pre>
           </div>
           <div class="bubble-time">{{ formatTime(m.time) }}</div>
@@ -390,6 +403,13 @@ async function connectSse() {
     eventSource.addEventListener('message', (e) => {
       try {
         const m = JSON.parse(e.data)
+        m.direction = m.direction || 'in'
+        m.forwardStatus = {}
+        m.forwardStatusText = ''
+        // 对于发送的消息，如果带有 msgId 才能查状态（当前实现里只有 MQTT 发出的才有 msgId）
+        if (m.direction === 'out') {
+          m.msgId = m.msgId || null
+        }
         messages.value.push(m)
         if (messages.value.length > 100) messages.value.shift()
       } catch (err) {
@@ -424,18 +444,59 @@ async function publish() {
   }
   publishing.value = true
   try {
-    await api.publishMqtt({
+    const r = await api.publishMqtt({
       topic: publishForm.topic,
       payload: publishForm.payload,
       qos: publishForm.qos,
       retain: publishForm.retain,
     })
+    const msgId = r.data?.msgId
     ElMessage.success('已发送')
+    // 发送完后，给消息的转发状态轮询赋值
+    if (msgId) {
+      pollForwardStatus(msgId)
+    }
   } catch {
     /* 已提示 */
   } finally {
     publishing.value = false
   }
+}
+
+// 轮询查询某条消息的转发状态，直到所有用户都有结果或超时
+let pollTimers = {}
+async function pollForwardStatus(msgId) {
+  const startTime = Date.now()
+  const timeoutMs = 30000 // 30 秒超时
+
+  async function poll() {
+    try {
+      const r = await api.mqttForwardStatus(msgId)
+      const status = r.data || {}
+
+      // 更新所有未显示状态的消息
+      messages.value.forEach(m => {
+        if (m.msgId === msgId && m.direction === 'out') {
+          m.forwardStatus = status
+          m.forwardStatusText = `${Object.values(status || {}).filter(s => s === 'success').length} 成功 / ${Object.keys(status || {}).length} 条`
+        }
+      })
+
+      // 如果超时或所有用户都有状态，停止轮询
+      if (Date.now() - startTime > timeoutMs || Object.keys(status).length > 0) {
+        clearTimeout(pollTimers[msgId])
+        delete pollTimers[msgId]
+        return
+      }
+    } catch {
+      // 轮询错误不要提示，安静地重试
+    }
+
+    // 再等 2 秒后继续轮询
+    pollTimers[msgId] = setTimeout(poll, 2000)
+  }
+
+  poll()
 }
 
 onMounted(() => {
@@ -502,6 +563,17 @@ onUnmounted(() => {
 .bubble-payload { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
 .bubble-time { font-size: 12px; color: #97a1b4; margin: 2px 0 6px; }
 .bubble-err { font-size: 12px; color: #e5575a; background: #fdecec; border: 1px solid #f9d0d0; border-radius: 3px; padding: 1px 6px; margin: 4px 0; max-width: 100%; word-break: break-all; }
+.forward-status { margin-left: 12px; }
+.dots { display: inline-flex; gap: 4px; }
+.dot-mini { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #c5ccd8; }
+.dot-mini.success { background: #07c160; }
+.dot-mini.failed { background: #e63c3c; }
+.forward-tooltip { max-width: 320px; }
+.forward-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
+.forward-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.forward-dot.success { background: #07c160; }
+.forward-dot.failed { background: #e63c3c; }
+.forward-openid { font-family: monospace; color: #4a5568; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 发布区 */
 .composer { position: relative; flex: none; border-top: 1px solid #e8ecf3; }

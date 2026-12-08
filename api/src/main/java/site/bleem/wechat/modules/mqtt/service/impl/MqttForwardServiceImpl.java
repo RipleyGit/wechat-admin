@@ -18,10 +18,14 @@ import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
 import site.bleem.wechat.modules.wx.entity.WxMsg;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.UUID;
 
 /**
  * 见 {@link MqttForwardService}。
@@ -51,19 +55,23 @@ public class MqttForwardServiceImpl implements MqttForwardService {
     private final MqttForwardRuleMapper forwardRuleMapper;
     private final WxMpService wxMpService;
     private final WxMsgService wxMsgService;
+    private final StringRedisTemplate redisTemplate;
 
     public MqttForwardServiceImpl(MqttSubscriptionMapper subscriptionMapper,
                                    MqttForwardRuleMapper forwardRuleMapper,
                                    WxMpService wxMpService,
-                                   WxMsgService wxMsgService) {
+                                   WxMsgService wxMsgService,
+                                   StringRedisTemplate redisTemplate) {
         this.subscriptionMapper = subscriptionMapper;
         this.forwardRuleMapper = forwardRuleMapper;
         this.wxMpService = wxMpService;
         this.wxMsgService = wxMsgService;
+        this.redisTemplate = redisTemplate;
     }
 
     @Override
     public void onMessage(String topic, String payload) {
+        String msgId = generateMsgId();
         // 同一个 topic 可能被多条订阅记录（不同 appid）监听，逐条检查转发规则
         List<MqttSubscription> subs = subscriptionMapper.selectList(
                 new QueryWrapper<MqttSubscription>().eq("topic", topic).eq("enabled", 1));
@@ -79,11 +87,15 @@ public class MqttForwardServiceImpl implements MqttForwardService {
                 continue; // 配置了关键字但没命中，不转发
             }
 
-            forward(sub, rule, payload);
+            forward(sub, rule, payload, msgId);
         }
     }
 
-    private void forward(MqttSubscription sub, MqttForwardRule rule, String payload) {
+    private static String generateMsgId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
+    private void forward(MqttSubscription sub, MqttForwardRule rule, String payload, String msgId) {
         if (!MqttForwardRule.MSG_TYPE_TEXT.equals(rule.getMsgType())) {
             log.warn("[MQTT转发] 暂不支持的消息类型 {}，跳过", rule.getMsgType());
             return;
@@ -104,10 +116,19 @@ public class MqttForwardServiceImpl implements MqttForwardService {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
                 recordSent(sub.getAppid(), openid, content);
+                recordStatus(msgId, openid, 1); // 1 = success
             } catch (Exception e) {
                 logSendFailure(openid, sub, e);
+                recordStatus(msgId, openid, 0); // 0 = failed
             }
         }
+    }
+
+    /** 记录单条消息的转发状态：{msgId}:{openid} = success|failed，10 分钟过期 */
+    private void recordStatus(String msgId, String openid, int status) {
+        String key = "mqtt:forward:" + msgId + ":" + openid;
+        String value = status == 1 ? "success" : "failed";
+        redisTemplate.opsForValue().set(key, value, Duration.ofMinutes(10));
     }
 
     /**

@@ -71,6 +71,7 @@ export const api = {
   searchFans: (keyword) => http.get('/manage/mqtt/searchFans', { params: { keyword } }),
   mqttSseTicket: () => http.post('/manage/mqtt/sseTicket'),
   publishMqtt: (data) => http.post('/manage/mqtt/publish', data),
+  mqttForwardStatus: (msgId) => http.get(`/manage/mqtt/forwardStatus/${msgId}`),
   // SSE 端点不在 /manage/** 下（EventSource 不支持自定义 header，走一次性 ticket），
   // 拼绝对地址用，和 http 实例的 baseURL 保持一致
   mqttSseOrigin: () => import.meta.env.VITE_API_ORIGIN || '/wx',
