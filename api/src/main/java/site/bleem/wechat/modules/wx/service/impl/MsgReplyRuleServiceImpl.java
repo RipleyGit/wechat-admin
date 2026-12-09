@@ -71,8 +71,9 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
     /**
      * 触发类型的默认值与校验。
      * <p>
-     * 微信每轮客服消息上限是 5 条，收尾提醒至少要占 1 条，所以 threshold_count 只能 1~4；
-     * 配成 5 或更大时提醒永远发不出去，保存时就挡掉，别等上线后才发现。
+     * 微信每轮客服消息上限是 5 条，收尾提醒至少要占 1 条，所以 threshold_count 只能 1~5：
+     * 5 表示本轮已经发满 4 条时才提醒，提醒本身用掉最后 1 条额度。关掉欢迎语、业务消息
+     * 直接发满 4 条的用法就靠这个值；配成 6 或更大时提醒永远发不出去，保存时就挡掉。
      */
     private static void normalizeTrigger(MsgReplyRule rule) {
         String trigger = rule.getTriggerType();
@@ -82,8 +83,8 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
         rule.setTriggerType(trigger);
         if (MsgReplyRule.TRIGGER_WINDOW_CLOSING.equals(trigger)) {
             int n = rule.getThresholdCount() == null ? 4 : rule.getThresholdCount();
-            if (n < 1 || n > 4) {
-                throw new RRException("提醒阈值只能是 1~4：微信每轮客服消息上限 5 条，提醒本身占 1 条");
+            if (n < 1 || n > 5) {
+                throw new RRException("提醒阈值只能是 1~5：微信每轮客服消息上限 5 条，提醒本身占 1 条");
             }
             rule.setThresholdCount(n);
             rule.setRemindBeforeHours(rule.getRemindBeforeHours() == null ? 6 : rule.getRemindBeforeHours());

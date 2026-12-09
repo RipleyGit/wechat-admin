@@ -93,7 +93,7 @@
 
         <template v-if="form.trigger==='window_closing'">
           <el-form-item label="提醒阈值">
-            <el-input-number v-model="form.thresholdCount" :min="1" :max="4" :step="1"/>
+            <el-input-number v-model="form.thresholdCount" :min="1" :max="5" :step="1"/>
             <span class="muted unit">本轮已发满 {{ form.thresholdCount - 1 }} 条时提醒</span>
           </el-form-item>
           <el-form-item label="提前提醒">

@@ -41,7 +41,7 @@ public class MsgReplyRule implements Serializable {
     private String eventType;
     /** 触发类型，见 TRIGGER_* 常量。为空按 keyword 处理 */
     private String triggerType;
-    /** 收尾提醒：本轮已发满该值减 1 条即提醒，取值 1~4 */
+    /** 收尾提醒：本轮已发满该值减 1 条即提醒，取值 1~5（5 表示发满 4 条、提醒占最后 1 条额度） */
     private Integer thresholdCount;
     /** 收尾提醒：窗口剩余不足该小时数即提醒 */
     private Integer remindBeforeHours;
