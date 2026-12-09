@@ -1,6 +1,7 @@
 package site.bleem.wechat.modules.mqtt.service;
 
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import site.bleem.wechat.modules.mqtt.dto.MqttForwardStatus;
 
 import java.util.List;
 import java.util.Map;
@@ -26,8 +27,15 @@ public interface MqttSseService {
      * 广播一条消息给所有在线连接，并存入内存环。
      *
      * @param direction "in"（收到）或 "out"（发出）
+     * @param msgId     消息 ID，前端用它和后续的转发状态对上；没有就传 null
      */
-    void broadcast(String direction, String topic, int qos, String payload);
+    void broadcast(String direction, String topic, int qos, String msgId, String payload);
+
+    /**
+     * 广播一条消息的逐用户转发结果。前端把它挂到同 msgId 的气泡上，
+     * 显示每人一个状态点（绿=成功、红=失败）。
+     */
+    void broadcastForwardStatus(String msgId, List<MqttForwardStatus> statuses);
 
     /** 内存里最近的消息，供新连接补发 */
     List<Map<String, Object>> recent();

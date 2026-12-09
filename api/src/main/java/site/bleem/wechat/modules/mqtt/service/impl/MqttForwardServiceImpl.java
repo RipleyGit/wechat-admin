@@ -12,20 +12,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import site.bleem.wechat.modules.mqtt.dao.MqttForwardRuleMapper;
 import site.bleem.wechat.modules.mqtt.dao.MqttSubscriptionMapper;
+import site.bleem.wechat.modules.mqtt.dto.MqttForwardStatus;
 import site.bleem.wechat.modules.mqtt.entity.MqttForwardRule;
 import site.bleem.wechat.modules.mqtt.entity.MqttSubscription;
 import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
+import site.bleem.wechat.modules.wx.dao.WxUserMapper;
 import site.bleem.wechat.modules.wx.entity.WxMsg;
+import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 
-import org.springframework.data.redis.core.StringRedisTemplate;
-
-import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.UUID;
 
 /**
  * 见 {@link MqttForwardService}。
@@ -55,23 +58,23 @@ public class MqttForwardServiceImpl implements MqttForwardService {
     private final MqttForwardRuleMapper forwardRuleMapper;
     private final WxMpService wxMpService;
     private final WxMsgService wxMsgService;
-    private final StringRedisTemplate redisTemplate;
+    private final WxUserMapper wxUserMapper;
 
     public MqttForwardServiceImpl(MqttSubscriptionMapper subscriptionMapper,
                                    MqttForwardRuleMapper forwardRuleMapper,
                                    WxMpService wxMpService,
                                    WxMsgService wxMsgService,
-                                   StringRedisTemplate redisTemplate) {
+                                   WxUserMapper wxUserMapper) {
         this.subscriptionMapper = subscriptionMapper;
         this.forwardRuleMapper = forwardRuleMapper;
         this.wxMpService = wxMpService;
         this.wxMsgService = wxMsgService;
-        this.redisTemplate = redisTemplate;
+        this.wxUserMapper = wxUserMapper;
     }
 
     @Override
-    public void onMessage(String topic, String payload) {
-        String msgId = generateMsgId();
+    public List<MqttForwardStatus> onMessage(String topic, String payload) {
+        List<MqttForwardStatus> result = new ArrayList<>();
         // 同一个 topic 可能被多条订阅记录（不同 appid）监听，逐条检查转发规则
         List<MqttSubscription> subs = subscriptionMapper.selectList(
                 new QueryWrapper<MqttSubscription>().eq("topic", topic).eq("enabled", 1));
@@ -87,15 +90,14 @@ public class MqttForwardServiceImpl implements MqttForwardService {
                 continue; // 配置了关键字但没命中，不转发
             }
 
-            forward(sub, rule, payload, msgId);
+            forward(sub, rule, payload, result);
         }
+        fillUserInfo(result);
+        return result;
     }
 
-    private static String generateMsgId() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-    }
-
-    private void forward(MqttSubscription sub, MqttForwardRule rule, String payload, String msgId) {
+    private void forward(MqttSubscription sub, MqttForwardRule rule, String payload,
+                         List<MqttForwardStatus> result) {
         if (!MqttForwardRule.MSG_TYPE_TEXT.equals(rule.getMsgType())) {
             log.warn("[MQTT转发] 暂不支持的消息类型 {}，跳过", rule.getMsgType());
             return;
@@ -108,6 +110,9 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             wxMpService.switchoverTo(sub.getAppid());
         } catch (Exception e) {
             log.error("[MQTT转发] 切换公众号失败 appid={}，放弃本次转发", sub.getAppid(), e);
+            for (String openid : openids) {
+                result.add(failed(openid, "切换公众号失败"));
+            }
             return;
         }
 
@@ -116,19 +121,70 @@ public class MqttForwardServiceImpl implements MqttForwardService {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
                 recordSent(sub.getAppid(), openid, content);
-                recordStatus(msgId, openid, 1); // 1 = success
+                result.add(success(openid));
             } catch (Exception e) {
                 logSendFailure(openid, sub, e);
-                recordStatus(msgId, openid, 0); // 0 = failed
+                result.add(failed(openid, briefReason(e)));
             }
         }
     }
 
-    /** 记录单条消息的转发状态：{msgId}:{openid} = success|failed，10 分钟过期 */
-    private void recordStatus(String msgId, String openid, int status) {
-        String key = "mqtt:forward:" + msgId + ":" + openid;
-        String value = status == 1 ? "success" : "failed";
-        redisTemplate.opsForValue().set(key, value, Duration.ofMinutes(10));
+    private static MqttForwardStatus success(String openid) {
+        MqttForwardStatus s = new MqttForwardStatus();
+        s.setOpenid(openid);
+        s.setStatus(MqttForwardStatus.SUCCESS);
+        return s;
+    }
+
+    private static MqttForwardStatus failed(String openid, String error) {
+        MqttForwardStatus s = new MqttForwardStatus();
+        s.setOpenid(openid);
+        s.setStatus(MqttForwardStatus.FAILED);
+        s.setError(error);
+        return s;
+    }
+
+    /** 失败原因只取一行，errmsg 里有换行会把前端的 tooltip 撑乱 */
+    private static String briefReason(Exception e) {
+        String message = e.getMessage();
+        if (!StringUtils.hasText(message)) return "未知错误";
+        int nl = message.indexOf('\n');
+        return nl > 0 ? message.substring(0, nl) : message;
+    }
+
+    /** 补上昵称/备注/手机号，前端 tooltip 要显示"用户信息"而不只是 openid */
+    private void fillUserInfo(List<MqttForwardStatus> statuses) {
+        if (statuses.isEmpty()) return;
+        List<String> openids = new ArrayList<>(statuses.size());
+        for (MqttForwardStatus s : statuses) {
+            openids.add(s.getOpenid());
+        }
+        try {
+            List<WxUser> users = wxUserMapper.selectBatchIds(openids);
+            Map<String, WxUser> byOpenid = new HashMap<>(users.size());
+            for (WxUser u : users) {
+                byOpenid.put(u.getOpenid(), u);
+            }
+            for (MqttForwardStatus s : statuses) {
+                WxUser u = byOpenid.get(s.getOpenid());
+                s.setName(displayName(s.getOpenid(), u));
+                if (u != null) s.setPhone(u.getPhone());
+            }
+        } catch (Exception e) {
+            // 查不到粉丝资料不影响状态点本身，退化成只显示 openid
+            log.warn("[MQTT转发] 查询粉丝资料失败：{}", e.getMessage());
+            for (MqttForwardStatus s : statuses) {
+                if (s.getName() == null) s.setName(s.getOpenid());
+            }
+        }
+    }
+
+    /** 备注 > 昵称 > openid，和工况台粉丝列表的口径一致 */
+    private static String displayName(String openid, WxUser user) {
+        if (user == null) return openid;
+        if (StringUtils.hasText(user.getRemark())) return user.getRemark();
+        if (StringUtils.hasText(user.getNickname())) return user.getNickname();
+        return openid;
     }
 
     /**
@@ -180,10 +236,10 @@ public class MqttForwardServiceImpl implements MqttForwardService {
     }
 
     private List<String> parseOpenids(String json) {
-        if (!StringUtils.hasText(json)) return java.util.Collections.emptyList();
+        if (!StringUtils.hasText(json)) return Collections.emptyList();
         try {
             JSONArray arr = JSONArray.parseArray(json);
-            List<String> result = new java.util.ArrayList<>(arr.size());
+            List<String> result = new ArrayList<>(arr.size());
             for (int i = 0; i < arr.size(); i++) {
                 String s = arr.getString(i);
                 if (StringUtils.hasText(s)) result.add(s);
@@ -191,7 +247,7 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             return result;
         } catch (Exception e) {
             log.error("[MQTT转发] target_openids 解析失败: {}", json, e);
-            return java.util.Collections.emptyList();
+            return Collections.emptyList();
         }
     }
 }

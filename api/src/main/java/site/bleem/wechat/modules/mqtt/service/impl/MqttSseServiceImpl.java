@@ -5,6 +5,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import site.bleem.wechat.modules.mqtt.dto.MqttForwardStatus;
 import site.bleem.wechat.modules.mqtt.service.MqttSseService;
 
 import java.time.Duration;
@@ -76,11 +77,12 @@ public class MqttSseServiceImpl implements MqttSseService {
     }
 
     @Override
-    public synchronized void broadcast(String direction, String topic, int qos, String payload) {
+    public synchronized void broadcast(String direction, String topic, int qos, String msgId, String payload) {
         Map<String, Object> m = new LinkedHashMap<>(6);
         m.put("direction", direction);
         m.put("topic", topic);
         m.put("qos", qos);
+        m.put("msgId", msgId);
         m.put("payload", payload);
         m.put("time", new Date());
 
@@ -92,6 +94,29 @@ public class MqttSseServiceImpl implements MqttSseService {
                 emitter.send(SseEmitter.event().name("message").data(m));
             } catch (Exception e) {
                 // 连接已失效，移除；客户端会自动重连（EventSource 原生支持）
+                emitters.remove(emitter);
+            }
+        }
+    }
+
+    @Override
+    public synchronized void broadcastForwardStatus(String msgId, List<MqttForwardStatus> statuses) {
+        if (!StringUtils.hasText(msgId)) return;
+        // 同时写回内存环：页面刷新后补发的历史消息也要带状态点
+        for (Map<String, Object> m : recent) {
+            if (msgId.equals(m.get("msgId"))) {
+                m.put("forwardStatus", statuses);
+                break;
+            }
+        }
+
+        Map<String, Object> event = new LinkedHashMap<>(2);
+        event.put("msgId", msgId);
+        event.put("statuses", statuses);
+        for (SseEmitter emitter : emitters) {
+            try {
+                emitter.send(SseEmitter.event().name("forward-status").data(event));
+            } catch (Exception e) {
                 emitters.remove(emitter);
             }
         }

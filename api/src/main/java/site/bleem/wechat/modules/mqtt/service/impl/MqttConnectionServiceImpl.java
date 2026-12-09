@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import site.bleem.wechat.modules.mqtt.dao.MqttSubscriptionMapper;
+import site.bleem.wechat.modules.mqtt.dto.MqttForwardStatus;
 import site.bleem.wechat.modules.mqtt.entity.MqttSubscription;
 import site.bleem.wechat.modules.mqtt.service.MqttConnectionService;
 import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
@@ -306,8 +307,11 @@ public class MqttConnectionServiceImpl implements MqttConnectionService {
      * 重放会把额度白白耗光。
      */
     private void handleMessage(String topic, int qos, String payload, boolean retained) {
+        // 先推消息再转发：转发要逐个调用微信接口，慢的时候要几秒，不能让它拖住消息上屏。
+        // msgId 把后续到达的转发结果和这条消息对起来。
+        String msgId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         try {
-            sseService.broadcast("in", topic, qos, payload);
+            sseService.broadcast("in", topic, qos, msgId, payload);
         } catch (Exception e) {
             log.error("[MQTT] SSE 广播失败 topic={}", topic, e);
         }
@@ -316,7 +320,10 @@ public class MqttConnectionServiceImpl implements MqttConnectionService {
             return;
         }
         try {
-            forwardService.onMessage(topic, payload);
+            List<MqttForwardStatus> statuses = forwardService.onMessage(topic, payload);
+            if (statuses != null && !statuses.isEmpty()) {
+                sseService.broadcastForwardStatus(msgId, statuses);
+            }
         } catch (Exception e) {
             log.error("[MQTT] 转发处理失败 topic={}", topic, e);
         }
@@ -378,7 +385,7 @@ public class MqttConnectionServiceImpl implements MqttConnectionService {
         message.setQos(qos);
         message.setRetained(retain);
         c.publish(topic, message);
-        sseService.broadcast("out", topic, qos, new String(payload, StandardCharsets.UTF_8));
+        sseService.broadcast("out", topic, qos, null, new String(payload, StandardCharsets.UTF_8));
     }
 
     @PreDestroy
