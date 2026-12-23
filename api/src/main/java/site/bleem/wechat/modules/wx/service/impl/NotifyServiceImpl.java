@@ -21,6 +21,7 @@ import site.bleem.wechat.modules.wx.entity.NotifyChannel;
 import site.bleem.wechat.modules.wx.entity.NotifyLog;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.NotifyService;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 import site.bleem.wechat.modules.wx.service.WxUserTagsService;
 
@@ -53,6 +54,8 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
     private WxUserService wxUserService;
     @Autowired
     private WxUserTagsService wxUserTagsService;
+    @Autowired
+    private WxAccountService wxAccountService;
 
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
@@ -96,7 +99,8 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
 
         try {
             // 网关线程没有 ThreadLocal 里的 appid，必须自己切
-            wxMpService.switchoverTo(channel.getAppid());
+            String appid = wxAccountService.appidOf(channel.getAccountId());
+            wxMpService.switchoverTo(appid);
 
             String content = resolveContent(channel, vars);
             notifyLog.setContent(content);
@@ -158,7 +162,7 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
             return new ArrayList<>();
         }
 
-        Long tagId = findTagIdByName(channel.getAppid(), value.trim());
+        Long tagId = findTagIdByName(wxAccountService.appidOf(channel.getAccountId()), value.trim());
         if (tagId == null) {
             throw new IllegalStateException("未找到标签[" + value + "]");
         }

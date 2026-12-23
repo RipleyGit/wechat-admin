@@ -17,6 +17,7 @@ import site.bleem.wechat.modules.wx.entity.WxMsgSession;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.FanMessageService;
 import site.bleem.wechat.modules.wx.service.MediaStoreService;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 import site.bleem.wechat.modules.wx.service.WxMsgSessionService;
 
@@ -39,6 +40,7 @@ public class FanMessageServiceImpl implements FanMessageService {
     private final WxMsgService wxMsgService;
     private final WxMsgSessionService wxMsgSessionService;
     private final MediaStoreService mediaStoreService;
+    private final WxAccountService wxAccountService;
 
     @Override
     public long remainingWindowMillis(String accountId, String userId) {
@@ -56,8 +58,8 @@ public class FanMessageServiceImpl implements FanMessageService {
             throw new RRException("消息内容不能为空");
         }
         assertWindowOpen(fan);
-        // 微信接口只认 appid + openid
-        String appid = fan.getAppid();
+        // 微信接口只认 appid + openid，从 account_id 换出 appid
+        String appid = wxAccountService.appidOf(fan.getAccountId());
         String openid = fan.getOpenid();
         // ThreadLocal 是 Tomcat 复用的线程带过来的，不切就会发到上一个请求的公众号
         wxMpService.switchoverTo(appid);
@@ -69,7 +71,7 @@ public class FanMessageServiceImpl implements FanMessageService {
             throw new RRException("发送失败：" + e.getError().getErrorMsg());
         }
         JSONObject detail = new JSONObject().fluentPut("content", content);
-        wxMsgService.addWxMsgSync(buildOutMsg(fan, WxConsts.KefuMsgType.TEXT, detail));
+        wxMsgService.addWxMsgSync(buildOutMsg(fan, appid, WxConsts.KefuMsgType.TEXT, detail));
     }
 
     @Override
@@ -81,7 +83,7 @@ public class FanMessageServiceImpl implements FanMessageService {
             throw new RRException("图片不能超过 2MB");
         }
         assertWindowOpen(fan);
-        String appid = fan.getAppid();
+        String appid = wxAccountService.appidOf(fan.getAccountId());
         String openid = fan.getOpenid();
 
         byte[] bytes;
@@ -120,7 +122,7 @@ public class FanMessageServiceImpl implements FanMessageService {
         if (StringUtils.hasText(url)) {
             detail.put("url", url);
         }
-        wxMsgService.addWxMsgSync(buildOutMsg(fan, WxConsts.KefuMsgType.IMAGE, detail));
+        wxMsgService.addWxMsgSync(buildOutMsg(fan, appid, WxConsts.KefuMsgType.IMAGE, detail));
     }
 
     /**
@@ -136,9 +138,9 @@ public class FanMessageServiceImpl implements FanMessageService {
      * 不用 WxMsg.buildOutMsg：它从 WxMpConfigStorageHolder 取 appid，
      * 依赖调用时机的 ThreadLocal 状态。这里粉丝是明确的，四个标识直接写。
      */
-    private WxMsg buildOutMsg(WxUser fan, String msgType, JSONObject detail) {
+    private WxMsg buildOutMsg(WxUser fan, String appid, String msgType, JSONObject detail) {
         WxMsg msg = new WxMsg();
-        msg.setAppid(fan.getAppid());
+        msg.setAppid(appid);
         msg.setAccountId(fan.getAccountId());
         msg.setOpenid(fan.getOpenid());
         msg.setUserId(fan.getUserId());

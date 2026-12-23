@@ -290,6 +290,7 @@ public class MiniLinkService {
         String serviceAppid = info.getString("serviceAppid");
         String miniAppid = info.getString("miniAppid");
         String miniOpenid = info.getString("miniOpenid");
+        String serviceAccountId = wxAccountService.accountIdOf(serviceAppid);
 
         // 本地粉丝表可能没同步过这个人，或者记录的是旧的关注状态，以微信为准再查一次
         WxUser fan = wxUserService.getByOpenid(serviceOpenid);
@@ -297,7 +298,8 @@ public class MiniLinkService {
             WxUser fresh = wxUserService.refreshUserInfo(serviceOpenid, serviceAppid);
             if (fresh != null) fan = fresh;
         }
-        if (fan == null || !serviceAppid.equals(fan.getAppid()) || !fan.isSubscribe()) {
+        // 按 account_id 校验归属，不再读 fan.appid 列
+        if (fan == null || !serviceAccountId.equals(fan.getAccountId()) || !fan.isSubscribe()) {
             return setStatus(ticket, STATUS_NEED_FOLLOW);
         }
 

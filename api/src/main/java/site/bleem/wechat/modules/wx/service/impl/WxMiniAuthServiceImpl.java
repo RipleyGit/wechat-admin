@@ -200,7 +200,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         if (ext == null) {
             throw new RRException("头像只支持 JPG、PNG、WEBP 图片");
         }
-        String url = mediaStoreService.upload(AVATAR_DIR, fan.getAppid(),
+        String url = mediaStoreService.upload(AVATAR_DIR, wxAccountService.appidOf(fan.getAccountId()),
                 new ByteArrayInputStream(bytes), bytes.length, "image/" + ("jpg".equals(ext) ? "jpeg" : ext), ext);
         if (url == null) {
             throw new RRException("头像上传失败，请稍后重试");

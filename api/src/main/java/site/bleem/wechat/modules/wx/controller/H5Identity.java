@@ -49,7 +49,12 @@ public class H5Identity {
                 fan = wxUserService.getByOpenid(legacyOpenidCookie);
             }
         }
-        if (fan == null || appid == null || !appid.equals(fan.getAppid())) {
+        // 按 account_id 校验归属，不再读 fan.appid 列
+        if (fan == null || appid == null) {
+            return null;
+        }
+        String fanAccountId = fan.getAccountId();
+        if (fanAccountId == null || !fanAccountId.equals(wxAccountService.accountIdOf(appid))) {
             return null;
         }
         return fan;

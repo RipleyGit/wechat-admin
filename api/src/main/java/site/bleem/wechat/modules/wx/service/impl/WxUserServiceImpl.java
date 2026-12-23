@@ -171,7 +171,7 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     public void updateRemark(WxUser fan, String remark) throws WxErrorException {
         String value = remark == null ? "" : remark.trim();
         // 微信接口只认 appid + openid
-        wxMpService.switchoverTo(fan.getAppid());
+        wxMpService.switchoverTo(wxAccountService.appidOf(fan.getAccountId()));
         wxMpService.getUserService().userUpdateRemark(fan.getOpenid(), value);
         logger.info("设置粉丝备注，userId={}，remark={}", fan.getUserId(), value);
         // 不走 saveOrUpdate/updateOrInsert：那两条路都会跳过空串，清空备注就写不下去了

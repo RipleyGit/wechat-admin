@@ -15,6 +15,7 @@ import site.bleem.wechat.modules.wx.form.WxMsgReadForm;
 import site.bleem.wechat.modules.wx.form.WxMsgReplyForm;
 import site.bleem.wechat.modules.wx.service.FanMessageService;
 import site.bleem.wechat.modules.wx.service.MsgReplyService;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 import site.bleem.wechat.modules.wx.service.WxMsgSessionService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
@@ -54,6 +55,8 @@ public class WxMsgManageController extends AbstractController {
     private WxMpService wxMpService;
     @Autowired
     private WxUserService wxUserService;
+    @Autowired
+    private WxAccountService wxAccountService;
 
     /**
      * 列表
@@ -91,7 +94,7 @@ public class WxMsgManageController extends AbstractController {
         WxUser fan = wxUserService.requireFan(accountId, form.getUserId(), form.getOpenid());
         // 原来漏了这行：WxMpConfigStorageHolder 是 ThreadLocal，Tomcat 复用线程，
         // 不切换就会用上一个请求残留的公众号配置发消息
-        wxMpService.switchoverTo(fan.getAppid());
+        wxMpService.switchoverTo(wxAccountService.appidOf(fan.getAccountId()));
         msgReplyService.reply(fan.getOpenid(),form.getReplyType(),form.getReplyContent());
         return R.ok();
     }

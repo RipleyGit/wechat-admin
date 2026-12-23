@@ -19,6 +19,7 @@ import site.bleem.wechat.modules.mqtt.service.MqttForwardService;
 import site.bleem.wechat.modules.wx.dao.WxUserMapper;
 import site.bleem.wechat.modules.wx.entity.WxMsg;
 import site.bleem.wechat.modules.wx.entity.WxUser;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 
 import java.util.ArrayList;
@@ -59,17 +60,20 @@ public class MqttForwardServiceImpl implements MqttForwardService {
     private final WxMpService wxMpService;
     private final WxMsgService wxMsgService;
     private final WxUserMapper wxUserMapper;
+    private final WxAccountService wxAccountService;
 
     public MqttForwardServiceImpl(MqttSubscriptionMapper subscriptionMapper,
                                    MqttForwardRuleMapper forwardRuleMapper,
                                    WxMpService wxMpService,
                                    WxMsgService wxMsgService,
-                                   WxUserMapper wxUserMapper) {
+                                   WxUserMapper wxUserMapper,
+                                   WxAccountService wxAccountService) {
         this.subscriptionMapper = subscriptionMapper;
         this.forwardRuleMapper = forwardRuleMapper;
         this.wxMpService = wxMpService;
         this.wxMsgService = wxMsgService;
         this.wxUserMapper = wxUserMapper;
+        this.wxAccountService = wxAccountService;
     }
 
     @Override
@@ -108,10 +112,11 @@ public class MqttForwardServiceImpl implements MqttForwardService {
         if (fans.isEmpty()) return;
 
         String content = buildContent(sub, payload);
+        String appid = wxAccountService.appidOf(sub.getAccountId());
         try {
-            wxMpService.switchoverTo(sub.getAppid());
+            wxMpService.switchoverTo(appid);
         } catch (Exception e) {
-            log.error("[MQTT转发] 切换公众号失败 appid={}，放弃本次转发", sub.getAppid(), e);
+            log.error("[MQTT转发] 切换公众号失败 appid={}，放弃本次转发", appid, e);
             for (WxUser fan : fans) {
                 result.add(failed(fan.getOpenid(), "切换公众号失败"));
             }
@@ -123,10 +128,10 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             try {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
-                recordSent(fan, content);
+                recordSent(fan, appid, content);
                 result.add(success(openid));
             } catch (Exception e) {
-                logSendFailure(openid, sub, e);
+                logSendFailure(openid, sub, appid, e);
                 result.add(failed(openid, briefReason(e)));
             }
         }
@@ -227,16 +232,16 @@ public class MqttForwardServiceImpl implements MqttForwardService {
      * <p>
      * 显式带上 appid，不依赖 WxMpConfigStorageHolder——那是线程本地变量。
      */
-    private void recordSent(WxUser fan, String content) {
+    private void recordSent(WxUser fan, String appid, String content) {
         try {
             WxMsg msg = WxMsg.buildOutMsg(WxConsts.KefuMsgType.TEXT, fan.getOpenid(),
                     new JSONObject().fluentPut("content", content));
-            msg.setAppid(fan.getAppid());
+            msg.setAppid(appid);
             msg.setAccountId(fan.getAccountId());
             msg.setUserId(fan.getUserId());
             wxMsgService.addWxMsg(msg);
         } catch (Exception e) {
-            log.warn("[MQTT转发] 消息已发出但记录失败 userId={} appid={}", fan.getUserId(), fan.getAppid(), e);
+            log.warn("[MQTT转发] 消息已发出但记录失败 userId={} appid={}", fan.getUserId(), appid, e);
         }
     }
 
@@ -244,13 +249,13 @@ public class MqttForwardServiceImpl implements MqttForwardService {
      * 配置类错误记 ERROR（需人工处理），其余按 WARN 处理。
      * WARN 里绝大多数是 48 小时客服消息窗口已过期，按约定不重试、只记日志。
      */
-    private void logSendFailure(String openid, MqttSubscription sub, Exception e) {
+    private void logSendFailure(String openid, MqttSubscription sub, String appid, Exception e) {
         if (CONFIG_ERR_CODES.contains(extractErrCode(e))) {
             log.error("[MQTT转发] 发送客服消息失败（配置错误，需人工检查公众号 IP 白名单/密钥）"
-                    + " openid={} appid={} topic={}：{}", openid, sub.getAppid(), sub.getTopic(), e.getMessage());
+                    + " openid={} appid={} topic={}：{}", openid, appid, sub.getTopic(), e.getMessage());
         } else {
             log.warn("[MQTT转发] 发送客服消息失败 openid={} appid={} topic={}：{}",
-                    openid, sub.getAppid(), sub.getTopic(), e.getMessage());
+                    openid, appid, sub.getTopic(), e.getMessage());
         }
     }
 

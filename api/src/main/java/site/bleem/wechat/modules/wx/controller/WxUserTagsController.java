@@ -3,6 +3,7 @@ package site.bleem.wechat.modules.wx.controller;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.form.WxUserTaggingForm;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 import site.bleem.wechat.modules.wx.service.WxUserTagsService;
 import io.swagger.annotations.Api;
@@ -27,6 +28,7 @@ public class WxUserTagsController {
     @Autowired
     WxUserService wxUserService;
     private final WxMpService wxMpService;
+    private final WxAccountService wxAccountService;
 
     private final H5Identity h5Identity;
 
@@ -58,7 +60,7 @@ public class WxUserTagsController {
             return R.error("not_subscribed");
         }
         // 标签打在微信侧，微信接口只认 appid + openid
-        this.wxMpService.switchoverTo(fan.getAppid());
+        this.wxMpService.switchoverTo(wxAccountService.appidOf(fan.getAccountId()));
         try {
             wxUserTagsService.tagging(form.getTagid(), fan.getOpenid());
         }catch (WxErrorException e){
@@ -83,7 +85,7 @@ public class WxUserTagsController {
         if (fan == null) {
             return R.error("not_subscribed");
         }
-        this.wxMpService.switchoverTo(fan.getAppid());
+        this.wxMpService.switchoverTo(wxAccountService.appidOf(fan.getAccountId()));
         wxUserTagsService.untagging(form.getTagid(), fan.getOpenid());
         return R.ok();
     }
