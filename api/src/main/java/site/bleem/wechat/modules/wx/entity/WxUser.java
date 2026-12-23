@@ -14,6 +14,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.Serializable;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * 微信粉丝
@@ -28,6 +29,10 @@ public class WxUser implements Serializable {
     @TableId(type = IdType.INPUT)
     private String openid;
     private String appid;
+    /**
+     * 对外业务标识，18 位 UUID 短码。新建时自动生成，替代 openid 在外部接口中暴露。
+     */
+    private String userId;
     private String phone;
     private String nickname;
     private Integer sex;
@@ -114,5 +119,17 @@ public class WxUser implements Serializable {
     @Override
     public String toString() {
         return Json.toJsonString(this);
+    }
+
+    /** 生成 18 位 UUID 短码（去横线取前 18 位） */
+    public static String generateShortId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 18);
+    }
+
+    /** 保存前自动填充 userId */
+    public void ensureUserId() {
+        if (userId == null || userId.isEmpty()) {
+            userId = generateShortId();
+        }
     }
 }

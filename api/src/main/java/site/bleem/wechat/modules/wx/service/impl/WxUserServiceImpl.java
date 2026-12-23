@@ -126,6 +126,7 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     public void updateOrInsert(WxUser user) {
         boolean exists = this.count(new QueryWrapper<WxUser>().eq("openid", user.getOpenid())) > 0;
         if (!exists) {
+            user.ensureUserId();
             userMapper.insert(user);
             return;
         }

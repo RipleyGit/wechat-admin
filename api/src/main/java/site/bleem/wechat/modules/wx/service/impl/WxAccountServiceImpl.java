@@ -78,6 +78,7 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     @Override
     public boolean saveOrUpdateWxAccount(WxAccount entity) {
         Assert.notNull(entity, "WxAccount不得为空");
+        entity.ensureAccountId();
         boolean saveOrUpdate = saveOrUpdate(entity);
         log.info(" saveOrUpdate {} appid: {} ", saveOrUpdate, entity.getAppid());
         this.addAccountToRuntime(entity);

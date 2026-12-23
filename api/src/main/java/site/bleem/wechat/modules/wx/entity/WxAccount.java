@@ -8,6 +8,7 @@ import me.chanjar.weixin.mp.config.impl.WxMpDefaultConfigImpl;
 
 import javax.validation.constraints.NotEmpty;
 import java.io.Serializable;
+import java.util.UUID;
 
 /**
  * 公众号账号
@@ -26,6 +27,10 @@ public class WxAccount implements Serializable {
 	@TableId(type = IdType.INPUT)
 	@NotEmpty(message = "appid不得为空")
 	private String appid;
+	/**
+	 * 对外业务标识，18 位 UUID 短码。新建时自动生成，替代 appid 在外部接口中暴露。
+	 */
+	private String accountId;
 	/**
 	 * 公众号名称
 	 */
@@ -76,4 +81,15 @@ public class WxAccount implements Serializable {
 		return configStorage;
 	}
 
+	/** 生成 18 位 UUID 短码（去横线取前 18 位） */
+	public static String generateShortId() {
+		return UUID.randomUUID().toString().replace("-", "").substring(0, 18);
+	}
+
+	/** 保存前自动填充 accountId */
+	public void ensureAccountId() {
+		if (accountId == null || accountId.isEmpty()) {
+			accountId = generateShortId();
+		}
+	}
 }
