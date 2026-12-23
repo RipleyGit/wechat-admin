@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -38,7 +39,7 @@ public class TemplateMsgLogManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:templatemsglog:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid,@RequestParam Map<String, Object> params) {
+    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
         params.put("appid",appid);
         PageUtils page = templateMsgLogService.queryPage(params);
 
@@ -52,7 +53,7 @@ public class TemplateMsgLogManageController {
     @GetMapping("/info/{logId}")
     @RequiresPermissions("wx:templatemsglog:info")
     @ApiOperation(value = "详情")
-    public R info(@CookieValue String appid,@PathVariable("logId") Integer logId) {
+    public R info(@CurrentAppid String appid,@PathVariable("logId") Integer logId) {
         TemplateMsgLog templateMsgLog = templateMsgLogService.getById(logId);
 
         return R.ok().put(templateMsgLog);
@@ -64,7 +65,7 @@ public class TemplateMsgLogManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:templatemsglog:save")
     @ApiOperation(value = "保存")
-    public R save(@CookieValue String appid,@RequestBody TemplateMsgLog templateMsgLog) {
+    public R save(@CurrentAppid String appid,@RequestBody TemplateMsgLog templateMsgLog) {
         templateMsgLogService.save(templateMsgLog);
 
         return R.ok();
@@ -76,7 +77,7 @@ public class TemplateMsgLogManageController {
     @PostMapping("/update")
     @RequiresPermissions("wx:templatemsglog:update")
     @ApiOperation(value = "修改")
-    public R update(@CookieValue String appid,@RequestBody TemplateMsgLog templateMsgLog) {
+    public R update(@CurrentAppid String appid,@RequestBody TemplateMsgLog templateMsgLog) {
         templateMsgLogService.updateById(templateMsgLog);
 
         return R.ok();
@@ -88,7 +89,7 @@ public class TemplateMsgLogManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:templatemsglog:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CookieValue String appid,@RequestBody Integer[] logIds) {
+    public R delete(@CurrentAppid String appid,@RequestBody Integer[] logIds) {
         templateMsgLogService.removeByIds(Arrays.asList(logIds));
 
         return R.ok();

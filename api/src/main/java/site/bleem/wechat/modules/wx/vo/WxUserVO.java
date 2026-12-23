@@ -12,6 +12,7 @@ public class WxUserVO extends WxUser {
     private List<String> tagNames;
 
     public WxUserVO(WxUser user) {
+        this.setUserId(user.getUserId());
         this.setOpenid(user.getOpenid());
         this.setAppid(user.getAppid());
         this.setUnionid(user.getUnionid());

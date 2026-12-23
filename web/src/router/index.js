@@ -38,7 +38,8 @@ const PUBLIC_ROUTES = ['login', 'channelInfo']
 router.beforeEach((to) => {
   if (PUBLIC_ROUTES.includes(to.name)) return
   if (!session.token) return { name: 'login' }
-  if (to.name !== 'accounts' && !session.account) return { name: 'accounts' }
+  // 没有 accountId 的是上线前存的旧会话，让运营重选一次公众号，换成 accountId cookie
+  if (to.name !== 'accounts' && !session.account?.accountId) return { name: 'accounts' }
 })
 
 export default router

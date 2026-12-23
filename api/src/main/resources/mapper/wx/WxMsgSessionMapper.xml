@@ -19,6 +19,7 @@
 
     <select id="selectSessionViews" resultType="site.bleem.wechat.modules.wx.dto.WxMsgSessionView">
         SELECT s.openid,
+               u.user_id          AS userId,
                u.nickname,
                u.headimgurl,
                u.remark,

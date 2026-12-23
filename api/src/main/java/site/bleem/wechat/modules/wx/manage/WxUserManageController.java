@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.entity.WxUser;
@@ -47,7 +48,7 @@ public class WxUserManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxuser:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid,@RequestParam Map<String, Object> params) throws Exception {
+    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) throws Exception {
         params.put("appid",appid);
         IPage<WxUser> queryPage = userService.queryPage(params);
 
@@ -80,7 +81,7 @@ public class WxUserManageController {
     @PostMapping("/listByIds")
     @RequiresPermissions("wx:wxuser:list")
     @ApiOperation(value = "列表-ID查询")
-    public R listByIds(@CookieValue String appid,@RequestBody String[] openids){
+    public R listByIds(@CurrentAppid String appid,@RequestBody String[] openids){
         List<WxUser> users = userService.listByOpenids(Arrays.asList(openids));
         return R.ok().put(users);
     }
@@ -92,7 +93,7 @@ public class WxUserManageController {
     @GetMapping("/info/{openid}")
     @RequiresPermissions("wx:wxuser:info")
     @ApiOperation(value = "详情")
-    public R info(@CookieValue String appid,@PathVariable("openid") String openid) {
+    public R info(@CurrentAppid String appid,@PathVariable("openid") String openid) {
         WxUser wxUser = userService.getByOpenid(openid);
 
         return R.ok().put(wxUser);
@@ -104,7 +105,7 @@ public class WxUserManageController {
     @PostMapping("/syncWxUsers")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "同步用户列表到数据库")
-    public R syncWxUsers(@CookieValue String appid) {
+    public R syncWxUsers(@CurrentAppid String appid) {
         userService.syncWxUsers(appid);
 
         return R.ok("任务已建立");
@@ -118,16 +119,14 @@ public class WxUserManageController {
     @PostMapping("/updateRemark")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "设置粉丝备注（同步到微信）")
-    public R updateRemark(@CookieValue String appid, @RequestBody WxUserRemarkForm form) throws WxErrorException {
-        if (!StringUtils.hasText(form.getOpenid())) {
-            return R.error("openid不得为空");
-        }
+    public R updateRemark(@CurrentAppid String appid, @RequestBody WxUserRemarkForm form) throws WxErrorException {
+        String openid = userService.resolveOpenid(appid, form.getUserId(), form.getOpenid());
         String remark = form.getRemark() == null ? "" : form.getRemark().trim();
         // 微信对备注长度有限制（30字符），提前挡掉，避免前端只拿到一句微信的报错
         if (remark.length() > 30) {
             return R.error("备注长度不得超过30个字符");
         }
-        userService.updateRemark(form.getOpenid(), remark, appid);
+        userService.updateRemark(openid, remark, appid);
         return R.ok();
     }
 
@@ -140,10 +139,9 @@ public class WxUserManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "编辑粉丝资料")
-    public R save(@CookieValue String appid, @RequestBody WxUserEditForm form) throws WxErrorException {
-        if (!StringUtils.hasText(form.getOpenid())) {
-            return R.error("openid不得为空");
-        }
+    public R save(@CurrentAppid String appid, @RequestBody WxUserEditForm form) throws WxErrorException {
+        // updateEditable 内部按 openid 写库，先把 userId 换成 openid
+        form.setOpenid(userService.resolveOpenid(appid, form.getUserId(), form.getOpenid()));
         userService.updateEditable(form, appid);
         return R.ok();
     }
@@ -154,7 +152,7 @@ public class WxUserManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxuser:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CookieValue String appid,@RequestBody String[] ids) {
+    public R delete(@CurrentAppid String appid,@RequestBody String[] ids) {
         userService.removeByOpenids(Arrays.asList(ids));
 
         return R.ok();

@@ -101,7 +101,7 @@
             <el-option v-for="t in tags" :key="t.id" :label="t.name" :value="t.name" />
           </el-select>
           <el-input v-else v-model="form.recipientValue" type="textarea" :rows="2"
-                    placeholder="openid，多个用逗号或空格分隔" />
+                    placeholder="用户ID（粉丝列表里的「用户ID」列），多个用逗号或空格分隔" />
         </el-form-item>
         <el-form-item label="文案来源">
           <el-radio-group v-model="form.contentMode">

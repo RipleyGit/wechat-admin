@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -39,7 +40,7 @@ public class MsgReplyRuleManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:msgreplyrule:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid,@RequestParam Map<String, Object> params) {
+    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
         params.put("appid",appid);
         PageUtils page = msgReplyRuleService.queryPage(params);
 

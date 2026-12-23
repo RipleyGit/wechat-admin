@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.form.MaterialFileDeleteForm;
 import site.bleem.wechat.modules.wx.service.WxAssetsService;
@@ -39,7 +40,7 @@ public class WxAssetsManageController {
      */
     @GetMapping("/materialCount")
     @ApiOperation(value = "文件素材总数")
-    public R materialCount(@CookieValue String appid) throws WxErrorException {
+    public R materialCount(@CurrentAppid String appid) throws WxErrorException {
         WxMpMaterialCountResult res = wxAssetsService.materialCount(appid);
         return R.ok().put(res);
     }
@@ -52,7 +53,7 @@ public class WxAssetsManageController {
      */
     @GetMapping("/materialNewsInfo")
     @ApiOperation(value = "图文素材总数")
-    public R materialNewsInfo(@CookieValue String appid,String mediaId) throws WxErrorException {
+    public R materialNewsInfo(@CurrentAppid String appid,String mediaId) throws WxErrorException {
         WxMpMaterialNews res = wxAssetsService.materialNewsInfo(appid,mediaId);
         return R.ok().put(res);
     }
@@ -69,7 +70,7 @@ public class WxAssetsManageController {
     @GetMapping("/materialFileBatchGet")
     @RequiresPermissions("wx:wxassets:list")
     @ApiOperation(value = "根据类别分页获取非图文素材列表")
-    public R materialFileBatchGet(@CookieValue String appid,@RequestParam(defaultValue = "image") String type,
+    public R materialFileBatchGet(@CurrentAppid String appid,@RequestParam(defaultValue = "image") String type,
                                   @RequestParam(defaultValue = "1") int page) throws WxErrorException {
         WxMpMaterialFileBatchGetResult res = wxAssetsService.materialFileBatchGet(appid,type,page);
         return R.ok().put(res);
@@ -85,7 +86,7 @@ public class WxAssetsManageController {
     @GetMapping("/materialNewsBatchGet")
     @RequiresPermissions("wx:wxassets:list")
     @ApiOperation(value = "分页获取图文素材列表")
-    public R materialNewsBatchGet(@CookieValue String appid,@RequestParam(defaultValue = "1") int page) throws WxErrorException {
+    public R materialNewsBatchGet(@CurrentAppid String appid,@RequestParam(defaultValue = "1") int page) throws WxErrorException {
         WxMpMaterialNewsBatchGetResult res = wxAssetsService.materialNewsBatchGet(appid,page);
         return R.ok().put(res);
     }
@@ -100,7 +101,7 @@ public class WxAssetsManageController {
     @PostMapping("/materialNewsUpload")
     @RequiresPermissions("wx:wxassets:save")
     @ApiOperation(value = "添加图文永久素材")
-    public R materialNewsUpload(@CookieValue String appid,@RequestBody List<WxMpDraftArticles> articles) throws WxErrorException {
+    public R materialNewsUpload(@CurrentAppid String appid,@RequestBody List<WxMpDraftArticles> articles) throws WxErrorException {
         if(articles.isEmpty()) {
             return R.error("图文列表不得为空");
         }
@@ -118,7 +119,7 @@ public class WxAssetsManageController {
     @PostMapping("/materialArticleUpdate")
     @RequiresPermissions("wx:wxassets:save")
     @ApiOperation(value = "修改图文素材文章")
-    public R materialArticleUpdate(@CookieValue String appid,@RequestBody WxMpUpdateDraft form) throws WxErrorException {
+    public R materialArticleUpdate(@CurrentAppid String appid,@RequestBody WxMpUpdateDraft form) throws WxErrorException {
         if(form.getArticles()==null) {
             return R.error("文章不得为空");
         }
@@ -139,7 +140,7 @@ public class WxAssetsManageController {
     @PostMapping("/materialFileUpload")
     @RequiresPermissions("wx:wxassets:save")
     @ApiOperation(value = "添加多媒体永久素材")
-    public R materialFileUpload(@CookieValue String appid,MultipartFile file, String fileName, String mediaType) throws WxErrorException, IOException {
+    public R materialFileUpload(@CurrentAppid String appid,MultipartFile file, String fileName, String mediaType) throws WxErrorException, IOException {
         if (file == null) {
             return R.error("文件不得为空");
         }
@@ -158,7 +159,7 @@ public class WxAssetsManageController {
     @PostMapping("/materialDelete")
     @RequiresPermissions("wx:wxassets:delete")
     @ApiOperation(value = "删除素材")
-    public R materialDelete(@CookieValue String appid,@RequestBody MaterialFileDeleteForm form) throws WxErrorException {
+    public R materialDelete(@CurrentAppid String appid,@RequestBody MaterialFileDeleteForm form) throws WxErrorException {
         boolean res = wxAssetsService.materialDelete(appid,form.getMediaId());
         return R.ok().put(res);
     }

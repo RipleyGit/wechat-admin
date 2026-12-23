@@ -114,7 +114,7 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
             throw new RRException("appid 与 topic 不能为空");
         }
         this.save(subscription);
-        saveForward(subscription.getId(), forward);
+        saveForward(subscription.getId(), subscription.getAppid(), forward);
 
         if (Integer.valueOf(1).equals(subscription.getEnabled())) {
             connectionService.subscribe(subscription);
@@ -139,7 +139,9 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
                 ? wasEnabled : Integer.valueOf(1).equals(subscription.getEnabled());
 
         this.updateById(subscription);
-        saveForward(subscription.getId(), forward);
+        String forwardAppid = StringUtils.hasText(subscription.getAppid())
+                ? subscription.getAppid() : existing.getAppid();
+        saveForward(subscription.getId(), forwardAppid, forward);
 
         // topic 变了：旧的一定要退订（不管新状态是否启用）
         if (topicChanged && wasEnabled) {
@@ -179,10 +181,25 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
             for (int i = 0; i < arr.size(); i++) cfg.targetOpenids.add(arr.getString(i));
         } catch (Exception ignored) {
         }
+        // 回填 user_id：存的是 openid，前端下拉用 user_id。按订阅所属 appid 作用域查，
+        // 保持 openid 的顺序；查不到对应粉丝的 openid 不进 userIds（这些目标都来自 searchFans
+        // 的已关注粉丝，正常都有 wx_user 记录）
+        MqttSubscription sub = this.getById(subscriptionId);
+        if (sub != null && !cfg.targetOpenids.isEmpty()) {
+            List<WxUser> users = wxUserService.list(new QueryWrapper<WxUser>()
+                    .eq("appid", sub.getAppid()).in("openid", cfg.targetOpenids));
+            Map<String, String> userIdByOpenid = new LinkedHashMap<>();
+            for (WxUser u : users) userIdByOpenid.put(u.getOpenid(), u.getUserId());
+            cfg.targetUserIds = new ArrayList<>();
+            for (String openid : cfg.targetOpenids) {
+                String userId = userIdByOpenid.get(openid);
+                if (userId != null) cfg.targetUserIds.add(userId);
+            }
+        }
         return cfg;
     }
 
-    private void saveForward(Long subscriptionId, ForwardConfig forward) {
+    private void saveForward(Long subscriptionId, String appid, ForwardConfig forward) {
         MqttForwardRule existing = forwardRuleMapper.selectOne(
                 new QueryWrapper<MqttForwardRule>().eq("subscription_id", subscriptionId));
 
@@ -192,11 +209,15 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
             return;
         }
 
+        // 存库仍是 openid：前端传 targetUserIds 时按 appid 作用域换回 openid；
+        // 旧页面传 targetOpenids 照用
+        List<String> openids = wxUserService.resolveOpenids(appid,
+                forward.targetUserIds, forward.targetOpenids);
+
         MqttForwardRule rule = existing == null ? new MqttForwardRule() : existing;
         rule.setSubscriptionId(subscriptionId);
         rule.setMsgType(StringUtils.hasText(forward.msgType) ? forward.msgType : MqttForwardRule.MSG_TYPE_TEXT);
-        rule.setTargetOpenids(JSONArray.toJSONString(
-                forward.targetOpenids == null ? new ArrayList<>() : forward.targetOpenids));
+        rule.setTargetOpenids(JSONArray.toJSONString(openids));
         rule.setEnabled(forward.enabled ? 1 : 0);
 
         if (existing == null) {
@@ -212,7 +233,8 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
                 .eq(StringUtils.hasText(appid), "appid", appid)
                 .eq("subscribe", 1);
         if (StringUtils.hasText(keyword)) {
-            w.and(q -> q.like("openid", keyword)
+            w.and(q -> q.like("user_id", keyword)
+                    .or().like("openid", keyword)
                     .or().like("nickname", keyword)
                     .or().like("phone", keyword));
         }
@@ -221,6 +243,7 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
         List<Map<String, Object>> list = new ArrayList<>();
         for (WxUser u : wxUserService.list(w)) {
             Map<String, Object> m = new LinkedHashMap<>(4);
+            m.put("userId", u.getUserId());
             m.put("openid", u.getOpenid());
             m.put("nickname", u.getNickname());
             m.put("phone", u.getPhone());

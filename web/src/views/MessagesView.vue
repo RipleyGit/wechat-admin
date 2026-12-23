@@ -16,9 +16,9 @@
         <el-scrollbar>
           <button
             v-for="item in sessions"
-            :key="item.openid"
+            :key="sessionKey(item)"
             class="session-item"
-            :class="{ active: item.openid === activeOpenid }"
+            :class="{ active: sessionKey(item) === activeKey }"
             @click="openSession(item)"
           >
             <el-avatar :size="38" :src="item.headimgurl">{{ displayName(item).slice(0, 1) }}</el-avatar>
@@ -39,7 +39,7 @@
       </aside>
 
       <section class="chat">
-        <template v-if="activeOpenid">
+        <template v-if="activeKey">
           <header class="chat-head">
             <b>{{ displayName(activeSession) }}</b>
             <span :class="['window-tip', windowOpen ? 'ok' : 'expired']">
@@ -133,7 +133,13 @@ const sessionTotal = ref(0)
 const sessionPage = ref(1)
 const sessionLoading = ref(false)
 
-const activeOpenid = ref('')
+/**
+ * 当前会话。粉丝标识优先用 userId（wx_user 主键）；粉丝在 wx_user 里没记录
+ * （历史消息、取关后清理）时会话行没有 userId，只能退回 openid。
+ * activeKey 用于选中态和「切走了没」的判断，activeIdent 是传给接口的参数
+ */
+const activeKey = ref('')
+const activeIdent = ref(null)
 const timeline = ref([])
 const nextCursor = ref(null)
 const timelineLoading = ref(false)
@@ -146,7 +152,9 @@ const remainingWindow = ref(0)
 let timelineTimer = null
 let countdownTimer = null
 
-const activeSession = computed(() => sessions.value.find((s) => s.openid === activeOpenid.value) || {})
+const sessionKey = (s) => s?.userId || s?.openid || ''
+const fanIdent = (s) => (s?.userId ? { userId: s.userId } : { openid: s?.openid })
+const activeSession = computed(() => sessions.value.find((s) => sessionKey(s) === activeKey.value) || {})
 const windowOpen = computed(() => remainingWindow.value > 0)
 const windowText = computed(() => {
   const total = Math.floor(remainingWindow.value / 1000)
@@ -156,7 +164,7 @@ const windowText = computed(() => {
 })
 
 function displayName(item) {
-  return item?.remark || item?.nickname || item?.openid || '未知粉丝'
+  return item?.remark || item?.nickname || item?.userId || item?.openid || '未知粉丝'
 }
 
 function shortTime(value) {
@@ -224,14 +232,15 @@ function patchMediaUrls(list) {
  * 整体替换会把"加载更早"翻出来的历史冲掉，滚动位置也会跳。
  */
 async function loadTimeline({ silent = false } = {}) {
-  if (!activeOpenid.value) return
-  const openid = activeOpenid.value
+  if (!activeKey.value) return
+  const key = activeKey.value
+  const ident = activeIdent.value
   if (!silent) timelineLoading.value = true
   try {
-    const r = await api.msgTimeline({ openid })
+    const r = await api.msgTimeline({ ...ident })
     const d = r.data || {}
     // 轮询回来时用户可能已经切走了，别把别人的消息写进当前会话
-    if (openid !== activeOpenid.value) return
+    if (key !== activeKey.value) return
     const list = d.list || []
     if (silent && timeline.value.length) {
       patchMediaUrls(list)
@@ -258,10 +267,10 @@ async function loadTimeline({ silent = false } = {}) {
 
 async function loadEarlier() {
   if (!nextCursor.value) return
-  const openid = activeOpenid.value
+  const key = activeKey.value
   try {
-    const r = await api.msgTimeline({ openid, beforeId: nextCursor.value })
-    if (openid !== activeOpenid.value) return
+    const r = await api.msgTimeline({ ...activeIdent.value, beforeId: nextCursor.value })
+    if (key !== activeKey.value) return
     timeline.value = [...(r.data.list || []), ...timeline.value]
     nextCursor.value = r.data.nextCursor || null
   } catch {
@@ -274,8 +283,8 @@ async function markRead() {
   const maxId = timeline.value.reduce((max, m) => (m.id > max ? m.id : max), 0)
   if (!maxId) return
   try {
-    await api.msgMarkRead({ openid: activeOpenid.value, lastReadMsgId: maxId })
-    const item = sessions.value.find((s) => s.openid === activeOpenid.value)
+    await api.msgMarkRead({ ...activeIdent.value, lastReadMsgId: maxId })
+    const item = sessions.value.find((s) => sessionKey(s) === activeKey.value)
     if (item) item.unreadCount = 0
   } catch {
     /* 拦截器已提示 */
@@ -287,11 +296,16 @@ function scrollToBottom() {
 }
 
 async function openSession(item) {
-  activeOpenid.value = item.openid
+  activeKey.value = sessionKey(item)
+  activeIdent.value = fanIdent(item)
   draft.value = ''
   timeline.value = []
   nextCursor.value = null
   await loadTimeline()
+}
+
+function appendIdent(form) {
+  for (const [k, v] of Object.entries(activeIdent.value || {})) form.append(k, v)
 }
 
 async function send() {
@@ -300,7 +314,7 @@ async function send() {
   sending.value = true
   try {
     const form = new FormData()
-    form.append('openid', activeOpenid.value)
+    appendIdent(form)
     form.append('msgType', 'text')
     form.append('content', content)
     await api.sendMsg(form)
@@ -317,7 +331,7 @@ async function send() {
 async function sendImage({ file }) {
   if (!windowOpen.value) return
   const form = new FormData()
-  form.append('openid', activeOpenid.value)
+  appendIdent(form)
   form.append('msgType', 'image')
   form.append('file', file)
   try {
@@ -337,13 +351,13 @@ async function afterSend() {
 
 async function refreshAll() {
   await loadSessions()
-  if (activeOpenid.value) await loadTimeline()
+  if (activeKey.value) await loadTimeline()
 }
 
 onMounted(() => {
   loadSessions()
   timelineTimer = setInterval(() => {
-    if (document.hidden || !activeOpenid.value) return
+    if (document.hidden || !activeKey.value) return
     loadTimeline({ silent: true })
   }, TIMELINE_POLL_INTERVAL)
   // 倒计时本地递减，不用为了刷新数字去打接口

@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -45,7 +46,7 @@ public class MsgTemplateManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:msgtemplate:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid,@RequestParam Map<String, Object> params) {
+    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
         params.put("appid",appid);
         PageUtils page = msgTemplateService.queryPage(params);
 
@@ -118,7 +119,7 @@ public class MsgTemplateManageController {
     @PostMapping("/syncWxTemplate")
     @RequiresPermissions("wx:msgtemplate:save")
     @ApiOperation(value = "同步公众号模板")
-    public R syncWxTemplate(@CookieValue String appid) throws WxErrorException {
+    public R syncWxTemplate(@CurrentAppid String appid) throws WxErrorException {
         this.wxMpService.switchoverTo(appid);
         msgTemplateService.syncWxTemplate(appid, wxMpService.getTemplateMsgService().getAllPrivateTemplate());
         return R.ok();
@@ -131,7 +132,7 @@ public class MsgTemplateManageController {
     @PostMapping("/sendMsgBatch")
     @RequiresPermissions("wx:msgtemplate:save")
     @ApiOperation(value = "批量向用户发送模板消息",notes = "将消息发送给数据库中所有符合筛选条件的用户")
-    public R sendMsgBatch(@CookieValue String appid,@RequestBody TemplateMsgBatchForm form) {
+    public R sendMsgBatch(@CurrentAppid String appid,@RequestBody TemplateMsgBatchForm form) {
         this.wxMpService.switchoverTo(appid);
         templateMsgService.sendMsgBatch(form, appid);
         return R.ok();

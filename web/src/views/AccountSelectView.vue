@@ -12,14 +12,14 @@
     </header>
 
     <div v-loading="loading" class="account-grid">
-      <article v-for="item in list" :key="item.appid" :class="{ active: selected?.appid === item.appid }" class="account-card">
+      <article v-for="item in list" :key="item.accountId" :class="{ active: selected?.accountId === item.accountId }" class="account-card">
         <button class="account-select" @click="selected = item">
           <span class="avatar">{{ item.name.slice(0, 1) }}</span>
           <span class="account-copy">
             <b>{{ item.name }}</b>
             <small>{{ item.appid }}</small>
           </span>
-          <el-icon v-if="selected?.appid === item.appid"><CircleCheckFilled /></el-icon>
+          <el-icon v-if="selected?.accountId === item.accountId"><CircleCheckFilled /></el-icon>
         </button>
         <div class="account-meta">
           <el-tag :type="item.secretConfigured && item.tokenConfigured ? 'success' : 'warning'" size="small">
@@ -181,6 +181,7 @@ const callbackUrl = computed(() => {
 
 function emptyForm() {
   return {
+    accountId: '',
     appid: '',
     name: '',
     type: 1,
@@ -197,7 +198,7 @@ async function load() {
   loading.value = true
   try {
     list.value = (await api.accounts()).data || []
-    selected.value = list.value.find((item) => item.appid === selected.value?.appid) || list.value[0] || null
+    selected.value = list.value.find((item) => item.accountId === selected.value?.accountId) || list.value[0] || null
   } finally {
     loading.value = false
   }
@@ -215,8 +216,8 @@ function openCreate() {
 
 async function openEdit(item) {
   const [accountRes, secretRes] = await Promise.all([
-    api.accountConfig(item.appid),
-    api.notifySecret(item.appid),
+    api.accountConfig(item.accountId),
+    api.notifySecret(item.accountId),
   ])
   const account = accountRes.data
   notifySecret.value = secretRes.data?.notifySecret || ''
@@ -225,6 +226,7 @@ async function openEdit(item) {
   miniSecretConfigured.value = !!account.miniSecretConfigured
   miniCleared.value = false
   Object.assign(form, {
+    accountId: account.accountId,
     appid: account.appid,
     name: account.name,
     type: account.type,
@@ -295,7 +297,7 @@ async function regenerateSecret() {
   }
   regenerating.value = true
   try {
-    notifySecret.value = (await api.regenerateNotifySecret(form.appid)).data?.notifySecret
+    notifySecret.value = (await api.regenerateNotifySecret(form.accountId)).data?.notifySecret
     ElMessage.success('推送密钥已生成，记得同步到调用方')
   } finally {
     regenerating.value = false
@@ -326,7 +328,7 @@ async function save() {
       clearMini: miniCleared.value && !form.miniAppid && !form.miniSecret,
     })
     await load()
-    selected.value = list.value.find((item) => item.appid === account.appid) || selected.value
+    selected.value = list.value.find((item) => item.accountId === account.accountId) || selected.value
     drawerOpen.value = false
     ElMessage.success('公众号配置已保存，请到微信开发者平台提交消息推送配置')
   } finally {

@@ -13,6 +13,8 @@ public class MqttForwardStatus {
 
     /** 接收人 openid */
     private String openid;
+    /** 接收人 user_id（wx_user 主键）；查不到粉丝资料时为空，前端退回 openid 作 key */
+    private String userId;
     /** 展示名：备注 > 昵称 > openid */
     private String name;
     /** 手机号，粉丝资料里没填就是空 */

@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import site.bleem.wechat.common.exception.RRException;
 import site.bleem.wechat.common.utils.R;
 import io.swagger.annotations.Api;
@@ -41,7 +42,7 @@ public class WxMenuManageController {
      */
     @GetMapping("/getMenu")
     @ApiOperation(value = "获取公众号菜单")
-    public R getMenu(@CookieValue String appid) throws WxErrorException {
+    public R getMenu(@CurrentAppid String appid) throws WxErrorException {
         wxMpService.switchoverTo(appid);
         WxMpMenu wxMpMenu = wxService.getMenuService().menuGet();
         return R.ok().put(wxMpMenu);
@@ -53,7 +54,7 @@ public class WxMenuManageController {
     @PostMapping("/updateMenu")
     @RequiresPermissions("wx:menu:save")
     @ApiOperation(value = "创建、更新菜单")
-    public R updateMenu(@CookieValue String appid, @RequestBody WxMenu wxMenu) throws WxErrorException {
+    public R updateMenu(@CurrentAppid String appid, @RequestBody WxMenu wxMenu) throws WxErrorException {
         wxMpService.switchoverTo(appid);
         if (CollectionUtils.isNotEmpty(wxMenu.getButtons())) {
             validateMiniProgramButtons(wxMenu.getButtons());

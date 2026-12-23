@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.controller;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +13,7 @@ import site.bleem.wechat.modules.sys.entity.SysMenuEntity;
 import site.bleem.wechat.modules.sys.service.SysMenuService;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.service.WxAccountAccessService;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.dto.WxAccountConfigView;
 
 import java.util.Collections;
@@ -26,11 +28,14 @@ import java.util.stream.Collectors;
 public class WxConsoleController extends AbstractController {
     private final WxAccountAccessService wxAccountAccessService;
     private final SysMenuService sysMenuService;
+    private final WxAccountService wxAccountService;
 
     public WxConsoleController(WxAccountAccessService wxAccountAccessService,
-                               SysMenuService sysMenuService) {
+                               SysMenuService sysMenuService,
+                               WxAccountService wxAccountService) {
         this.wxAccountAccessService = wxAccountAccessService;
         this.sysMenuService = sysMenuService;
+        this.wxAccountService = wxAccountService;
     }
 
     /**
@@ -87,8 +92,12 @@ public class WxConsoleController extends AbstractController {
     }
 
     @GetMapping("/context")
-    public R context(@CookieValue(value = "appid", required = false) String appid) {
+    public R context(@CurrentAppid(required = false) String appid) {
         wxAccountAccessService.assertAccessible(getUserId(), appid);
-        return R.ok().put(Collections.singletonMap("appid", appid));
+        WxAccount account = wxAccountService.getByAppid(appid);
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>(2);
+        data.put("accountId", account == null ? null : account.getAccountId());
+        data.put("appid", appid);
+        return R.ok().put(data);
     }
 }

@@ -48,15 +48,20 @@ public class WxAccountConfigController extends AbstractController {
         this.redisTemplate = redisTemplate;
     }
 
-    @GetMapping("/{appid}")
+    @GetMapping("/{accountId}")
     @RequiresPermissions("wx:wxaccount:info")
-    public R info(@PathVariable String appid) {
-        wxAccountAccessService.assertAccessible(getUserId(), appid);
-        WxAccount account = wxAccountService.getByAppid(appid);
+    public R info(@PathVariable String accountId) {
+        return R.ok().put(WxAccountConfigView.from(requireAccount(accountId)));
+    }
+
+    /** 路径里是 accountId（wx_account 主键）：查出公众号并校验当前用户有权操作 */
+    private WxAccount requireAccount(String accountId) {
+        WxAccount account = wxAccountService.getByAccountId(accountId);
         if (account == null) {
             throw new RRException("公众号不存在", 404);
         }
-        return R.ok().put(WxAccountConfigView.from(account));
+        wxAccountAccessService.assertAccessible(getUserId(), account.getAppid());
+        return account;
     }
 
     @PostMapping
@@ -119,29 +124,22 @@ public class WxAccountConfigController extends AbstractController {
      * 单独一个接口，不放进 WxAccountConfigView：那个视图也给公众号列表用，
      * 放进去等于所有能看列表的人都能拿到密钥。这里要求和编辑公众号一样的权限。
      */
-    @GetMapping("/{appid}/notify-secret")
+    @GetMapping("/{accountId}/notify-secret")
     @RequiresPermissions("wx:wxaccount:save")
-    public R notifySecret(@PathVariable String appid) {
-        wxAccountAccessService.assertAccessible(getUserId(), appid);
-        WxAccount account = wxAccountService.getByAppid(appid);
-        if (account == null) {
-            throw new RRException("公众号不存在", 404);
-        }
+    public R notifySecret(@PathVariable String accountId) {
+        WxAccount account = requireAccount(accountId);
         return R.ok().put(Collections.singletonMap("notifySecret", account.getNotifySecret()));
     }
 
     /**
      * 生成或刷新推送密钥，旧密钥立即失效
      */
-    @PostMapping("/{appid}/notify-secret")
+    @PostMapping("/{accountId}/notify-secret")
     @RequiresPermissions("wx:wxaccount:save")
-    public R regenerateNotifySecret(@PathVariable String appid) {
-        wxAccountAccessService.assertAccessible(getUserId(), appid);
-        if (wxAccountService.getByAppid(appid) == null) {
-            throw new RRException("公众号不存在", 404);
-        }
+    public R regenerateNotifySecret(@PathVariable String accountId) {
+        WxAccount account = requireAccount(accountId);
         return R.ok().put(Collections.singletonMap("notifySecret",
-            wxAccountService.regenerateNotifySecret(appid)));
+            wxAccountService.regenerateNotifySecret(account.getAppid())));
     }
 
     /**

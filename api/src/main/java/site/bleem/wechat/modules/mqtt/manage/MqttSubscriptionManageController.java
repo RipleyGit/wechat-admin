@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.mqtt.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import com.alibaba.fastjson.JSONObject;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -15,7 +16,7 @@ import java.util.Map;
 /**
  * MQTT 订阅管理-管理后台。方案见 .docs/mqtt-message-queue.md。
  *
- * 入参里的 forward 是可选的转发配置（{enabled, msgType, targetOpenids}），
+ * 入参里的 forward 是可选的转发配置（{enabled, msgType, targetUserIds}），
  * 不传表示这条订阅不配转发。
  */
 @RestController
@@ -35,7 +36,8 @@ public class MqttSubscriptionManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:mqtt:list")
     @ApiOperation(value = "订阅列表")
-    public R list(@RequestParam Map<String, Object> params) {
+    public R list(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
+        params.put("appid", appid);
         return R.ok().put(subscriptionService.queryPage(params));
     }
 
@@ -49,7 +51,9 @@ public class MqttSubscriptionManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:mqtt:save")
     @ApiOperation(value = "新增订阅")
-    public R save(@RequestBody Request req) {
+    public R save(@CurrentAppid String appid, @RequestBody Request req) {
+        // 订阅归属取当前工作公众号（cookie），不信任请求体里的 appid
+        req.appid = appid;
         subscriptionService.create(req.toSubscription(), req.toForward());
         return R.ok();
     }
@@ -57,7 +61,8 @@ public class MqttSubscriptionManageController {
     @PutMapping("/update")
     @RequiresPermissions("wx:mqtt:update")
     @ApiOperation(value = "修改订阅")
-    public R update(@RequestBody Request req) {
+    public R update(@CurrentAppid String appid, @RequestBody Request req) {
+        req.appid = appid;
         subscriptionService.update(req.toSubscription(), req.toForward());
         return R.ok();
     }
@@ -70,11 +75,11 @@ public class MqttSubscriptionManageController {
         return R.ok();
     }
 
-    /** 转发目标用户下拉：按昵称/手机号/openid 搜索当前公众号的粉丝 */
+    /** 转发目标用户下拉：按昵称/手机号/userId/openid 搜索当前公众号的粉丝 */
     @GetMapping("/searchFans")
     @RequiresPermissions("wx:mqtt:list")
     @ApiOperation(value = "搜索可作为转发目标的粉丝")
-    public R searchFans(@CookieValue String appid, @RequestParam(required = false) String keyword) {
+    public R searchFans(@CurrentAppid String appid, @RequestParam(required = false) String keyword) {
         return R.ok().put(subscriptionService.searchFans(appid, keyword));
     }
 
@@ -123,6 +128,7 @@ public class MqttSubscriptionManageController {
             MqttSubscriptionService.ForwardConfig cfg = new MqttSubscriptionService.ForwardConfig();
             cfg.enabled = forward.enabled;
             cfg.msgType = forward.msgType;
+            cfg.targetUserIds = forward.targetUserIds;
             cfg.targetOpenids = forward.targetOpenids;
             return cfg;
         }
@@ -133,6 +139,9 @@ public class MqttSubscriptionManageController {
         public Boolean configured;
         public boolean enabled = true;
         public String msgType = "text";
+        /** 转发目标粉丝的 user_id 列表（运营台口径） */
+        public java.util.List<String> targetUserIds;
+        /** 旧页面口径：openid 列表 */
         public java.util.List<String> targetOpenids;
     }
 }

@@ -15,9 +15,13 @@ export const session = {
   set account(value) {
     if (value) {
       sessionStorage.setItem(ACCOUNT_KEY, JSON.stringify(value))
-      document.cookie = `appid=${encodeURIComponent(value.appid)}; Path=/; SameSite=Lax`
+      // 后端只认 accountId cookie（CurrentAccountResolver），appid 不再进浏览器。
+      // 顺手清掉旧 appid cookie：上线前打开的页面可能还留着它
+      document.cookie = `accountId=${encodeURIComponent(value.accountId)}; Path=/; SameSite=Lax`
+      document.cookie = 'appid=; Path=/; Max-Age=0; SameSite=Lax'
     } else {
       sessionStorage.removeItem(ACCOUNT_KEY)
+      document.cookie = 'accountId=; Path=/; Max-Age=0; SameSite=Lax'
       document.cookie = 'appid=; Path=/; Max-Age=0; SameSite=Lax'
     }
   },

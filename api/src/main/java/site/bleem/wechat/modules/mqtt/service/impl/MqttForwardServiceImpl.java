@@ -170,7 +170,10 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             for (MqttForwardStatus s : statuses) {
                 WxUser u = byOpenid.get(s.getOpenid());
                 s.setName(displayName(s.getOpenid(), u));
-                if (u != null) s.setPhone(u.getPhone());
+                if (u != null) {
+                    s.setUserId(u.getUserId());
+                    s.setPhone(u.getPhone());
+                }
             }
         } catch (Exception e) {
             // 查不到粉丝资料不影响状态点本身，退化成只显示 openid

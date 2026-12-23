@@ -12,6 +12,8 @@ import java.util.Date;
  */
 @Data
 public class WxMsgSessionView {
+    /** 粉丝 user_id（wx_user 主键）；粉丝无 wx_user 记录时为空，前端退回 openid 作 key */
+    private String userId;
     private String openid;
     private String nickname;
     private String headimgurl;

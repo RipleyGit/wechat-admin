@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import site.bleem.wechat.common.exception.RRException;
 import site.bleem.wechat.common.utils.Query;
 import site.bleem.wechat.config.TaskExcutor;
 import site.bleem.wechat.modules.wx.dao.WxUserMapper;
@@ -226,6 +227,37 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     public boolean removeByOpenids(Collection<String> openids) {
         if (openids == null || openids.isEmpty()) return false;
         return this.remove(new QueryWrapper<WxUser>().in("openid", openids));
+    }
+
+    @Override
+    public String resolveOpenid(String appid, String userId, String openid) {
+        if (StringUtils.hasText(userId)) {
+            WxUser fan = this.getById(userId);
+            if (fan == null || !StringUtils.hasText(appid) || !appid.equals(fan.getAppid())) {
+                throw new RRException("粉丝不存在：" + userId);
+            }
+            return fan.getOpenid();
+        }
+        if (StringUtils.hasText(openid)) {
+            return openid;
+        }
+        throw new RRException("userId 不能为空");
+    }
+
+    @Override
+    public List<String> resolveOpenids(String appid, Collection<String> userIds, Collection<String> openids) {
+        if (userIds == null || userIds.isEmpty()) {
+            return openids == null ? Collections.emptyList() : new java.util.ArrayList<>(openids);
+        }
+        Map<String, String> byUserId = new java.util.HashMap<>();
+        for (WxUser fan : this.list(new QueryWrapper<WxUser>().eq("appid", appid).in("user_id", userIds))) {
+            byUserId.put(fan.getUserId(), fan.getOpenid());
+        }
+        List<String> missing = userIds.stream().filter(u -> !byUserId.containsKey(u)).collect(Collectors.toList());
+        if (!missing.isEmpty()) {
+            throw new RRException("以下粉丝不存在：" + String.join(", ", missing));
+        }
+        return userIds.stream().map(byUserId::get).distinct().collect(Collectors.toList());
     }
 
     @Override

@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -18,11 +19,18 @@ import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.controller.ChannelInfoController;
 import site.bleem.wechat.modules.wx.entity.NotifyChannel;
 import site.bleem.wechat.modules.wx.entity.NotifyLog;
+import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.NotifyService;
+import site.bleem.wechat.modules.wx.service.WxUserService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 消息推送通道-管理后台
@@ -37,7 +45,11 @@ import java.util.UUID;
 @Api(tags = {"消息推送通道-管理后台"})
 public class NotifyChannelManageController {
     private final NotifyService notifyService;
+    private final WxUserService wxUserService;
     private final RedisTemplate<String, Object> redisTemplate;
+
+    /** 收件人分隔符，与 NotifyServiceImpl.resolveRecipients 的切分口径一致 */
+    private static final String RECIPIENT_SPLIT = "[,，\\s]+";
 
     /**
      * 列表
@@ -45,10 +57,14 @@ public class NotifyChannelManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:notifychannel:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid, @RequestParam Map<String, Object> params) {
+    public R list(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
         params.put("appid", appid);
         PageUtils page = notifyService.queryPage(params);
-
+        if (page.getList() != null) {
+            for (Object row : page.getList()) {
+                if (row instanceof NotifyChannel) recipientToUserIds((NotifyChannel) row, appid);
+            }
+        }
         return R.ok().put(page);
     }
 
@@ -58,10 +74,13 @@ public class NotifyChannelManageController {
     @GetMapping("/info/{id}")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "详情")
-    public R info(@CookieValue String appid, @PathVariable("id") Long id) {
+    public R info(@CurrentAppid String appid, @PathVariable("id") Long id) {
         NotifyChannel channel = notifyService.getById(id);
-
-        return R.ok().put(belongsTo(channel, appid) ? channel : null);
+        if (!belongsTo(channel, appid)) {
+            return R.ok().put((Object) null);
+        }
+        recipientToUserIds(channel, appid);
+        return R.ok().put(channel);
     }
 
     /**
@@ -73,7 +92,7 @@ public class NotifyChannelManageController {
     @GetMapping("/{id}/qrcode")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "生成通道模板二维码")
-    public R qrcode(@CookieValue String appid, @PathVariable("id") Long id) {
+    public R qrcode(@CurrentAppid String appid, @PathVariable("id") Long id) {
         NotifyChannel channel = notifyService.getById(id);
         if (!belongsTo(channel, appid)) {
             return R.error("通道不存在");
@@ -90,7 +109,7 @@ public class NotifyChannelManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:notifychannel:save")
     @ApiOperation(value = "保存")
-    public R save(@CookieValue String appid, @RequestBody NotifyChannel channel) {
+    public R save(@CurrentAppid String appid, @RequestBody NotifyChannel channel) {
         // appid 一律用 Cookie 里的，不信请求体，避免往别的公众号名下塞通道
         channel.setAppid(appid);
         channel.setId(null);
@@ -102,6 +121,7 @@ public class NotifyChannelManageController {
             return R.error("通道标识[" + channel.getCode() + "]已存在");
         }
         normalize(channel);
+        recipientToOpenids(channel, appid);
         notifyService.save(channel);
 
         return R.ok();
@@ -113,7 +133,7 @@ public class NotifyChannelManageController {
     @PostMapping("/update")
     @RequiresPermissions("wx:notifychannel:update")
     @ApiOperation(value = "修改")
-    public R update(@CookieValue String appid, @RequestBody NotifyChannel channel) {
+    public R update(@CurrentAppid String appid, @RequestBody NotifyChannel channel) {
         NotifyChannel exists = notifyService.getById(channel.getId());
         if (!belongsTo(exists, appid)) {
             return R.error("通道不存在");
@@ -128,6 +148,7 @@ public class NotifyChannelManageController {
         if (invalid != null) {
             return invalid;
         }
+        recipientToOpenids(channel, appid);
         notifyService.updateById(channel);
 
         return R.ok();
@@ -139,7 +160,7 @@ public class NotifyChannelManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:notifychannel:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CookieValue String appid, @RequestBody Long[] ids) {
+    public R delete(@CurrentAppid String appid, @RequestBody Long[] ids) {
         for (Long id : ids) {
             if (!belongsTo(notifyService.getById(id), appid)) {
                 return R.error("通道不存在");
@@ -159,7 +180,7 @@ public class NotifyChannelManageController {
     @PostMapping("/preview")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "预览渲染结果")
-    public R preview(@CookieValue String appid, @RequestBody JSONObject body) {
+    public R preview(@CurrentAppid String appid, @RequestBody JSONObject body) {
         Long id = body.getLong("id");
         NotifyChannel channel = id == null ? null : notifyService.getById(id);
         if (id != null && !belongsTo(channel, appid)) {
@@ -183,7 +204,7 @@ public class NotifyChannelManageController {
     @PostMapping("/send")
     @RequiresPermissions("wx:notifychannel:send")
     @ApiOperation(value = "手动发送")
-    public R send(@CookieValue String appid, @RequestBody JSONObject body) {
+    public R send(@CurrentAppid String appid, @RequestBody JSONObject body) {
         NotifyChannel channel = notifyService.getById(body.getLong("id"));
         if (!belongsTo(channel, appid)) {
             return R.error("通道不存在");
@@ -211,7 +232,7 @@ public class NotifyChannelManageController {
     @GetMapping("/logs")
     @RequiresPermissions("wx:notifychannel:list")
     @ApiOperation(value = "推送记录")
-    public R logs(@CookieValue String appid, @RequestParam Map<String, Object> params) {
+    public R logs(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
         params.put("appid", appid);
         PageUtils page = notifyService.queryLogPage(params);
 
@@ -225,6 +246,54 @@ public class NotifyChannelManageController {
      */
     private boolean belongsTo(NotifyChannel channel, String appid) {
         return channel != null && channel.getAppid() != null && channel.getAppid().equals(appid);
+    }
+
+    /**
+     * 收件人列表对外用 user_id，存库仍是 openid。recipientType=openid 时才翻译。
+     * <p>
+     * 翻译失败（找不到对应粉丝）的 token 原样保留：既兼容旧页面直填 openid，
+     * 也不会在运营手误时静默吞掉收件人。
+     */
+    private void recipientToUserIds(NotifyChannel channel, String appid) {
+        if (channel == null || !NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())
+                || !StringUtils.hasText(channel.getRecipientValue())) {
+            return;
+        }
+        List<String> openids = splitRecipients(channel.getRecipientValue());
+        if (openids.isEmpty()) return;
+        Map<String, String> userIdByOpenid = new LinkedHashMap<>();
+        for (WxUser u : wxUserService.list(new QueryWrapper<WxUser>()
+                .eq("appid", appid).in("openid", openids))) {
+            userIdByOpenid.put(u.getOpenid(), u.getUserId());
+        }
+        channel.setRecipientValue(openids.stream()
+                .map(o -> userIdByOpenid.getOrDefault(o, o))
+                .collect(Collectors.joining(",")));
+    }
+
+    private void recipientToOpenids(NotifyChannel channel, String appid) {
+        if (channel == null || !NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())
+                || !StringUtils.hasText(channel.getRecipientValue())) {
+            return;
+        }
+        List<String> tokens = splitRecipients(channel.getRecipientValue());
+        if (tokens.isEmpty()) return;
+        Map<String, String> openidByUserId = new LinkedHashMap<>();
+        for (WxUser u : wxUserService.list(new QueryWrapper<WxUser>()
+                .eq("appid", appid).in("user_id", tokens))) {
+            openidByUserId.put(u.getUserId(), u.getOpenid());
+        }
+        channel.setRecipientValue(tokens.stream()
+                .map(t -> openidByUserId.getOrDefault(t, t))
+                .collect(Collectors.joining(",")));
+    }
+
+    private List<String> splitRecipients(String value) {
+        List<String> result = new ArrayList<>();
+        for (String token : value.split(RECIPIENT_SPLIT)) {
+            if (StringUtils.hasText(token)) result.add(token.trim());
+        }
+        return result;
     }
 
     /**

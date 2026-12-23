@@ -5,6 +5,9 @@ import site.bleem.wechat.modules.wx.entity.WxAccount;
 
 @Data
 public class WxAccountConfigView {
+    /** wx_account 主键，前端用它标识公众号（cookie、路径参数） */
+    private String accountId;
+    /** 微信 appid：配置表单回显、拼消息推送 URL 用，不再作为前端的标识 */
     private String appid;
     private String name;
     private int type;
@@ -25,6 +28,7 @@ public class WxAccountConfigView {
 
     public static WxAccountConfigView from(WxAccount account) {
         WxAccountConfigView view = new WxAccountConfigView();
+        view.setAccountId(account.getAccountId());
         view.setAppid(account.getAppid());
         view.setName(account.getName());
         view.setType(account.getType());

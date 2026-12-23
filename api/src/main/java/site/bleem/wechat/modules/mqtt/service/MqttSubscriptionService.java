@@ -45,6 +45,9 @@ public interface MqttSubscriptionService extends IService<MqttSubscription> {
     class ForwardConfig {
         public boolean enabled;
         public String msgType;
+        /** 存库口径：转发目标的 openid 列表 */
         public List<String> targetOpenids;
+        /** 对外口径：转发目标的 user_id 列表（getForward 回填，save 时优先用它换 openid） */
+        public List<String> targetUserIds;
     }
 }

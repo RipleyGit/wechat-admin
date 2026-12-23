@@ -1,5 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import me.chanjar.weixin.common.api.WxConsts;
 import me.chanjar.weixin.mp.api.WxMpService;
 import site.bleem.wechat.common.exception.RRException;
@@ -15,6 +16,7 @@ import site.bleem.wechat.modules.wx.service.FanMessageService;
 import site.bleem.wechat.modules.wx.service.MsgReplyService;
 import site.bleem.wechat.modules.wx.service.WxMsgService;
 import site.bleem.wechat.modules.wx.service.WxMsgSessionService;
+import site.bleem.wechat.modules.wx.service.WxUserService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
@@ -49,6 +51,8 @@ public class WxMsgManageController extends AbstractController {
     private FanMessageService fanMessageService;
     @Autowired
     private WxMpService wxMpService;
+    @Autowired
+    private WxUserService wxUserService;
 
     /**
      * 列表
@@ -56,7 +60,7 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid,@RequestParam Map<String, Object> params){
+    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params){
         params.put("appid",appid);
         PageUtils page = wxMsgService.queryPage(params);
 
@@ -70,7 +74,7 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/info/{id}")
     @RequiresPermissions("wx:wxmsg:info")
     @ApiOperation(value = "详情")
-    public R info(@CookieValue String appid,@PathVariable("id") Long id){
+    public R info(@CurrentAppid String appid,@PathVariable("id") Long id){
 		WxMsg wxMsg = wxMsgService.getById(id);
 
         return R.ok().put(wxMsg);
@@ -82,7 +86,7 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/reply")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "回复")
-    public R reply(@CookieValue String appid,@RequestBody WxMsgReplyForm form){
+    public R reply(@CurrentAppid String appid,@RequestBody WxMsgReplyForm form){
         // 原来漏了这行：WxMpConfigStorageHolder 是 ThreadLocal，Tomcat 复用线程，
         // 不切换就会用上一个请求残留的公众号配置发消息
         wxMpService.switchoverTo(appid);
@@ -96,7 +100,7 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/sessions")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "私信会话列表")
-    public R sessions(@CookieValue String appid,
+    public R sessions(@CurrentAppid String appid,
                      @RequestParam(required = false) String keyword,
                      @RequestParam(defaultValue = "1") int page) {
         Long userId = getUserId();
@@ -117,9 +121,11 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/timeline")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "私信消息时间线")
-    public R timeline(@CookieValue String appid,
-                     @RequestParam String openid,
+    public R timeline(@CurrentAppid String appid,
+                     @RequestParam(required = false) String userId,
+                     @RequestParam(required = false) String openid,
                      @RequestParam(required = false) Long beforeId) {
+        openid = wxUserService.resolveOpenid(appid, userId, openid);
         int limit = PageSizeConstant.PAGE_SIZE_MEDIUM;
         List<WxMsg> list = wxMsgService.listTimeline(appid, openid, beforeId, limit);
         // 查询是按 id 倒序取的，翻页游标要在这一页的最老一条上
@@ -138,9 +144,10 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/read")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "标记私信已读")
-    public R read(@CookieValue String appid, @RequestBody WxMsgReadForm form) {
+    public R read(@CurrentAppid String appid, @RequestBody WxMsgReadForm form) {
         form.validate();
-        wxMsgSessionService.markRead(appid, form.getOpenid(), getUserId(), form.getLastReadMsgId());
+        String openid = wxUserService.resolveOpenid(appid, form.getUserId(), form.getOpenid());
+        wxMsgSessionService.markRead(appid, openid, getUserId(), form.getLastReadMsgId());
         return R.ok();
     }
 
@@ -150,7 +157,7 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/unread-count")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "未读私信会话数")
-    public R unreadCount(@CookieValue String appid) {
+    public R unreadCount(@CurrentAppid String appid) {
         return R.ok().put(Collections.singletonMap("count",
             wxMsgSessionService.countUnreadSessions(appid, getUserId())));
     }
@@ -163,11 +170,13 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/send")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "发送私信")
-    public R send(@CookieValue String appid,
-                  @RequestParam String openid,
+    public R send(@CurrentAppid String appid,
+                  @RequestParam(required = false) String userId,
+                  @RequestParam(required = false) String openid,
                   @RequestParam(defaultValue = "text") String msgType,
                   @RequestParam(required = false) String content,
                   @RequestParam(required = false) MultipartFile file) {
+        openid = wxUserService.resolveOpenid(appid, userId, openid);
         if (WxConsts.KefuMsgType.IMAGE.equals(msgType)) {
             fanMessageService.sendImage(appid, openid, file);
         } else if (WxConsts.KefuMsgType.TEXT.equals(msgType)) {
@@ -187,7 +196,9 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/reach")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "窗口外触达（未启用）")
-    public R reach(@CookieValue String appid, @RequestParam String openid) {
+    public R reach(@CurrentAppid String appid,
+                   @RequestParam(required = false) String userId,
+                   @RequestParam(required = false) String openid) {
         return R.error("窗口外触达尚未启用");
     }
 
@@ -197,7 +208,7 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxmsg:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CookieValue String appid,@RequestBody Long[] ids){
+    public R delete(@CurrentAppid String appid,@RequestBody Long[] ids){
 		wxMsgService.removeByIds(Arrays.asList(ids));
 
         return R.ok();

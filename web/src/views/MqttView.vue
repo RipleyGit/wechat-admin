@@ -54,7 +54,7 @@
                 <el-tooltip placement="top">
                   <template #content>
                     <div class="forward-tooltip">
-                      <div v-for="s in m.forwardStatus" :key="s.openid" class="forward-row">
+                      <div v-for="s in m.forwardStatus" :key="s.userId || s.openid" class="forward-row">
                         <span class="forward-dot" :class="s.status"></span>
                         <span class="forward-name">{{ s.name }}</span>
                         <span v-if="s.phone" class="forward-phone">{{ s.phone }}</span>
@@ -64,7 +64,7 @@
                     </div>
                   </template>
                   <span class="dots">
-                    <span v-for="s in m.forwardStatus" :key="s.openid" class="dot-mini" :class="s.status"></span>
+                    <span v-for="s in m.forwardStatus" :key="s.userId || s.openid" class="dot-mini" :class="s.status"></span>
                     <span class="forward-count">{{ successCount(m) }}/{{ m.forwardStatus.length }}</span>
                   </span>
                 </el-tooltip>
@@ -149,10 +149,10 @@
             </el-select>
           </el-form-item>
           <el-form-item label="目标用户">
-            <el-select v-model="form.forward.targetOpenids" multiple filterable remote
+            <el-select v-model="form.forward.targetUserIds" multiple filterable remote
                        :remote-method="searchFans" :loading="fanOptionsLoading"
-                       placeholder="输入昵称/手机号/openid 搜索" class="grow">
-              <el-option v-for="f in fanOptions" :key="f.openid" :value="f.openid" :label="fanLabel(f)" />
+                       placeholder="输入昵称/手机号/用户ID 搜索" class="grow">
+              <el-option v-for="f in fanOptions" :key="f.userId" :value="f.userId" :label="fanLabel(f)" />
             </el-select>
           </el-form-item>
           <el-form-item label="过滤关键字">
@@ -183,8 +183,8 @@ const params = reactive({ page: 1, limit: 200 })
 async function load() {
   loading.value = true
   try {
-    // 只看当前选中公众号下的订阅；没选公众号时传空字符串，后端会退化成不筛选appid
-    const r = await api.mqttSubscriptions({ ...params, appid: session.account?.appid || '' })
+    // 后端按当前公众号（accountId cookie）筛选订阅，不再由前端传 appid
+    const r = await api.mqttSubscriptions({ ...params })
     list.value = r.data.list
   } finally {
     loading.value = false
@@ -244,7 +244,7 @@ async function searchFans(keyword) {
 function fanLabel(f) {
   const name = f.nickname || '未填写昵称'
   const phone = f.phone ? ` · ${f.phone}` : ''
-  return `${name}${phone} · ${f.openid}`
+  return `${name}${phone} · ${f.userId}`
 }
 
 async function edit(row) {
@@ -259,7 +259,7 @@ async function edit(row) {
   })
   // userProperties 存库是 JSON 字符串，这里解析成数组供表单编辑
   form.userProperties = parseUserProperties(row.userProperties)
-  form.forward = { configured: false, enabled: true, msgType: 'text', targetOpenids: [] }
+  form.forward = { configured: false, enabled: true, msgType: 'text', targetUserIds: [] }
 
   fanOptions.value = []
   if (row.id && row.forwardEnabled) {
@@ -267,9 +267,9 @@ async function edit(row) {
       const r = await api.mqttForward(row.id)
       if (r.data) {
         form.forward = { configured: true, enabled: r.data.enabled, msgType: r.data.msgType,
-                          targetOpenids: r.data.targetOpenids || [] }
+                          targetUserIds: r.data.targetUserIds || [] }
         // 让已选的目标用户在下拉里有标签可显示：先搜一次空关键字补个底，
-        // 再按 openid 逐个搜确保已选项不丢标签
+        // 再按 userId 逐个搜确保已选项不丢标签
         await searchFans('')
       }
     } catch {
@@ -294,19 +294,17 @@ async function save() {
     ElMessage.error('topic 不能为空')
     return
   }
-  if (!session.account?.appid) {
+  if (!session.account?.accountId) {
     ElMessage.error('未选中公众号，请先在顶部切换一个公众号')
     return
   }
-  if (form.forward.configured && !(form.forward.targetOpenids || []).length) {
+  if (form.forward.configured && !(form.forward.targetUserIds || []).length) {
     ElMessage.error('配了转发就要选至少一个目标用户')
     return
   }
 
   const payload = {
     id: form.id || undefined,
-    // appid 固定取当前选中的公众号（页面本身不提供选择），不是用户填的
-    appid: session.account?.appid || '',
     topic: form.topic.trim(),
     qos: form.qos,
     alias: form.alias || '',
@@ -318,7 +316,7 @@ async function save() {
       configured: true,
       enabled: form.forward.enabled,
       msgType: form.forward.msgType,
-      targetOpenids: form.forward.targetOpenids,
+      targetUserIds: form.forward.targetUserIds,
     } : { configured: false },
   }
 

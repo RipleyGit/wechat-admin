@@ -1,10 +1,13 @@
 package site.bleem.wechat.modules.wx.manage;
 
+import site.bleem.wechat.common.annotation.CurrentAppid;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.sys.controller.AbstractController;
 import site.bleem.wechat.modules.wx.form.WxUserBatchTaggingForm;
 import site.bleem.wechat.modules.wx.form.WxUserTagForm;
 import site.bleem.wechat.modules.wx.service.WxUserTagsService;
+import site.bleem.wechat.modules.wx.service.WxUserService;
+import site.bleem.wechat.common.exception.RRException;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import me.chanjar.weixin.common.error.WxErrorException;
@@ -13,6 +16,7 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -25,6 +29,8 @@ public class WxUserTagsManageController extends AbstractController {
 
     @Autowired
     private WxUserTagsService wxUserTagsService;
+    @Autowired
+    private WxUserService wxUserService;
 
     /**
      * 查询用户标签
@@ -32,7 +38,7 @@ public class WxUserTagsManageController extends AbstractController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxuser:info")
     @ApiOperation(value = "列表")
-    public R list(@CookieValue String appid) throws WxErrorException {
+    public R list(@CurrentAppid String appid) throws WxErrorException {
         List<WxUserTag> wxUserTags =  wxUserTagsService.getWxTags(appid);
         return R.ok().put(wxUserTags);
     }
@@ -43,7 +49,7 @@ public class WxUserTagsManageController extends AbstractController {
     @PostMapping("/save")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "保存")
-    public R save(@CookieValue String appid,@RequestBody WxUserTagForm form) throws WxErrorException{
+    public R save(@CurrentAppid String appid,@RequestBody WxUserTagForm form) throws WxErrorException{
         Long tagid = form.getId();
         if(tagid==null || tagid<=0){
             wxUserTagsService.creatTag(appid,form.getName());
@@ -59,7 +65,7 @@ public class WxUserTagsManageController extends AbstractController {
     @PostMapping("/delete/{tagid}")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "删除标签")
-    public R delete(@CookieValue String appid,@PathVariable("tagid") Long tagid) throws WxErrorException{
+    public R delete(@CurrentAppid String appid,@PathVariable("tagid") Long tagid) throws WxErrorException{
         if(tagid==null || tagid<=0){
             return R.error("标签ID不得为空");
         }
@@ -73,9 +79,9 @@ public class WxUserTagsManageController extends AbstractController {
     @PostMapping("/batchTagging")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "批量给用户打标签")
-    public R batchTagging(@CookieValue String appid,@RequestBody WxUserBatchTaggingForm form) throws WxErrorException{
+    public R batchTagging(@CurrentAppid String appid,@RequestBody WxUserBatchTaggingForm form) throws WxErrorException{
 
-        wxUserTagsService.batchTagging(appid,form.getTagid(),form.getOpenidList());
+        wxUserTagsService.batchTagging(appid,form.getTagid(),toOpenids(appid, form));
         return R.ok();
     }
     /**
@@ -84,15 +90,26 @@ public class WxUserTagsManageController extends AbstractController {
     @PostMapping("/batchUnTagging")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "批量移除用户标签")
-    public R batchUnTagging(@CookieValue String appid,@RequestBody WxUserBatchTaggingForm form) throws WxErrorException{
-        wxUserTagsService.batchUnTagging(appid,form.getTagid(),form.getOpenidList());
+    public R batchUnTagging(@CurrentAppid String appid,@RequestBody WxUserBatchTaggingForm form) throws WxErrorException{
+        wxUserTagsService.batchUnTagging(appid,form.getTagid(),toOpenids(appid, form));
         return R.ok();
+    }
+
+    /** 运营台传 userIdList，换成微信接口要的 openid；旧页面传 openidList 照用 */
+    private String[] toOpenids(String appid, WxUserBatchTaggingForm form) {
+        List<String> openids = wxUserService.resolveOpenids(appid,
+                form.getUserIdList() == null ? null : Arrays.asList(form.getUserIdList()),
+                form.getOpenidList() == null ? null : Arrays.asList(form.getOpenidList()));
+        if (openids.isEmpty() || openids.size() > 50) {
+            throw new RRException("每次处理数量1-50个");
+        }
+        return openids.toArray(new String[0]);
     }
 
     @DeleteMapping("/refresh")
     @RequiresPermissions("wx:wxuser:info")
     @ApiOperation(value = "刷新Tag【在本系统外更新了tag时使用】")
-    public R refreshTagCache(@CookieValue String appid) throws WxErrorException {
+    public R refreshTagCache(@CurrentAppid String appid) throws WxErrorException {
         wxUserTagsService.refreshTagCache(appid, getUser());
         List<WxUserTag> wxUserTags = wxUserTagsService.getWxTags(appid);
         return R.ok().put(wxUserTags);

@@ -64,7 +64,7 @@ onMounted(async () => {
   const r = await api.menu()
   menu.buttons = r.data?.menu?.buttons || r.data?.buttons || []
   try {
-    const cfg = await api.accountConfig(account.value.appid)
+    const cfg = await api.accountConfig(account.value.accountId)
     miniAppid.value = cfg.data?.miniAppid || ''
   } catch (e) {
     // 没配小程序或没有配置查看权限时不影响菜单编辑

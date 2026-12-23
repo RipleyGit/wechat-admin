@@ -86,6 +86,18 @@ public interface WxUserService extends IService<WxUser> {
     boolean removeByOpenids(Collection<String> openids);
 
     /**
+     * 运营台入参里的粉丝标识换成 openid。优先用 userId，并校验粉丝属于 appid；
+     * userId 为空时退回 openid（过渡期兼容上线前打开的旧页面）。两个都空报错。
+     */
+    String resolveOpenid(String appid, String userId, String openid);
+
+    /**
+     * 批量版 {@link #resolveOpenid}：userIds 非空时按它换（保持入参顺序，有不存在的整批报错），
+     * 否则原样返回 openids
+     */
+    List<String> resolveOpenids(String appid, Collection<String> userIds, Collection<String> openids);
+
+    /**
      * 取消关注，更新关注状态
      *
      * @param openid
