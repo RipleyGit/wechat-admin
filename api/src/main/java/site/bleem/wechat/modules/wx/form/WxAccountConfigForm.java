@@ -25,4 +25,8 @@ public class WxAccountConfigForm {
      * 和 clearAesKey 同样的套路：空串在"不改"和"清空"之间有歧义，用一个显式开关区分
      */
     private Boolean clearMini;
+    /**
+     * 扫码回调域名白名单，逗号或换行分隔。null 表示不改，空串表示清空
+     */
+    private String scanCallbackHosts;
 }

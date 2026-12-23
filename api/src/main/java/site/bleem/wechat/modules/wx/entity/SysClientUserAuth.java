@@ -18,7 +18,9 @@ import java.util.Date;
  * modules.sys —— 那边是后台管理员账号体系，和这里的小程序终端用户不是一回事。
  *
  * 设计成能支撑多种渠道的认证（user_type 区分），这次只用 user_type=WX_USER：
- * user_id 是小程序 openid，一条记录代表「这个小程序用户能用某个子应用」。
+ * user_id 是 wx_user.user_id（服务号粉丝），一条记录代表「这个人能用某个子应用」。
+ * 以粉丝为键而不是小程序 openid：扫服务号码开通应用时，这个人可能还没关联小程序
+ * （迁移见 db/migrations/20261224_client_auth_wx_user_id.sql）。
  * auth_identifier / credential 本期不用，留给以后接入账号密码类渠道。
  *
  * 业务唯一键是 (user_type, user_id, client_code)，见 uk_user_client。
@@ -37,7 +39,7 @@ public class SysClientUserAuth implements Serializable {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** user_type=wx_user 时为小程序 openid */
+    /** user_type=wx_user 时为 wx_user.user_id */
     private String userId;
 
     private String userType;

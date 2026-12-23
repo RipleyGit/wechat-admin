@@ -125,13 +125,13 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         // 自助开通：仅已关联用户、仅 code 登录生效。前端已校验 code 属于本小程序挂载的应用
         if (StringUtils.hasText(defaultCode)) {
             try {
-                authService.claimDefault(miniOpenid, defaultCode);
+                authService.claimDefault(fan.getUserId(), defaultCode);
             } catch (Exception e) {
                 log.warn("[小程序登录] 自助开通失败 openid={} code={}", miniOpenid, defaultCode, e);
             }
         }
 
-        authService.touchLastLogin(miniOpenid);
+        authService.touchLastLogin(fan.getUserId());
         return linkedView(miniAppid, miniOpenid, fan);
     }
 
@@ -235,7 +235,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         if (fan == null) {
             throw new RRException("尚未关联服务号，无法进入应用", 403);
         }
-        if (!authService.hasAccess(miniOpenid, clientCode)) {
+        if (!authService.hasAccess(fan.getUserId(), clientCode)) {
             throw new RRException("未开通该应用，请联系管理员", 403);
         }
 
@@ -264,7 +264,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
 
     /** 已关联视图：资料来自 wx_user，应用来自 sys_client_user_auth */
     private Map<String, Object> linkedView(String miniAppid, String miniOpenid, WxUser fan) {
-        List<SysClientUserAuth> auths = authService.listEnabled(miniOpenid);
+        List<SysClientUserAuth> auths = authService.listEnabled(fan.getUserId());
         List<String> appCodes = new ArrayList<>();
         String defaultCode = "";
         for (SysClientUserAuth a : auths) {

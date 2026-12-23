@@ -1,6 +1,7 @@
 package site.bleem.wechat.modules.wx.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.util.StringUtils;
@@ -20,6 +21,7 @@ import site.bleem.wechat.modules.wx.dto.WxAccountConfigView;
 import site.bleem.wechat.modules.wx.entity.SysUserWxAccount;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.form.WxAccountConfigForm;
+import site.bleem.wechat.modules.wx.service.ScanCallbackService;
 import site.bleem.wechat.modules.wx.service.WxAccountAccessService;
 import site.bleem.wechat.modules.wx.service.WxAccountService;
 
@@ -95,6 +97,15 @@ public class WxAccountConfigController extends AbstractController {
         }
 
         applyMiniConfig(form, account, appid);
+        String callbackHosts = null;
+        if (form.getScanCallbackHosts() != null) {
+            try {
+                callbackHosts = ScanCallbackService.normalizeHosts(form.getScanCallbackHosts());
+            } catch (IllegalArgumentException e) {
+                throw new RRException(e.getMessage());
+            }
+            account.setScanCallbackHosts(callbackHosts);
+        }
 
         if (creating && !StringUtils.hasText(account.getSecret())) {
             throw new RRException("首次接入必须填写 AppSecret");
@@ -113,6 +124,11 @@ public class WxAccountConfigController extends AbstractController {
         }
 
         wxAccountService.saveOrUpdateWxAccount(account);
+        if (form.getScanCallbackHosts() != null && callbackHosts == null) {
+            // 清空白名单：saveOrUpdate 默认跳过 null 字段，要单独写一次
+            wxAccountService.update(new UpdateWrapper<WxAccount>()
+                .eq("account_id", account.getAccountId()).set("scan_callback_hosts", null));
+        }
         grantCreatorAccess(account);
         redisTemplate.convertAndSend(EventMessageListenerContainerConfig.WX_ACCOUNT_UPDATE, appid);
         return R.ok().put(WxAccountConfigView.from(account));

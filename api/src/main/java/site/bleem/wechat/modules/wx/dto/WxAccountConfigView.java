@@ -25,6 +25,8 @@ public class WxAccountConfigView {
      * 这个视图也给公众号列表用，回明文等于所有能看列表的人都拿到了密钥
      */
     private boolean miniSecretConfigured;
+    /** 扫码回调域名白名单，逗号分隔。不是密钥，直接回显 */
+    private String scanCallbackHosts;
 
     public static WxAccountConfigView from(WxAccount account) {
         WxAccountConfigView view = new WxAccountConfigView();
@@ -39,6 +41,7 @@ public class WxAccountConfigView {
         view.setNotifySecretConfigured(account.getNotifySecret() != null && !account.getNotifySecret().isEmpty());
         view.setMiniAppid(account.getMiniAppid());
         view.setMiniSecretConfigured(account.getMiniSecret() != null && !account.getMiniSecret().trim().isEmpty());
+        view.setScanCallbackHosts(account.getScanCallbackHosts());
         return view;
     }
 }

@@ -5,7 +5,7 @@
         <h1 class="page-title">用户应用管理</h1>
         <div class="page-subtitle">
           谁能用哪个子应用。一行一条授权记录（用户 × 应用），深色标签是登录后直达的默认应用。
-          这张表按用户 openid 归档，和顶部选中的公众号无关，切换公众号不会改变这里的数据
+          这张表按粉丝 userId 归档，和顶部选中的公众号无关，切换公众号不会改变这里的数据
         </div>
       </div>
       <div class="head-actions">
@@ -18,7 +18,7 @@
 
     <div class="surface table-surface">
       <div class="toolbar filter-bar">
-        <el-input v-model="params.userId" placeholder="用户 openid" clearable style="width: 240px" @change="reload" />
+        <el-input v-model="params.userId" placeholder="粉丝 userId" clearable style="width: 240px" @change="reload" />
         <el-select v-model="params.clientCode" placeholder="应用" clearable filterable
                    style="width: 160px" @change="reload">
           <el-option v-for="c in appCodeOptions" :key="c" :label="c" :value="c" />
@@ -39,10 +39,10 @@
             <div class="muted">{{ row.userPhone || '无手机号' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="openid" min-width="210" show-overflow-tooltip>
+        <el-table-column label="userId" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="mono">{{ row.userId }}</div>
-            <div class="mono muted">{{ row.userType }}</div>
+            <div class="mono muted">{{ row.userType }}{{ row.miniLinked ? '' : ' · 未关联小程序' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="应用" min-width="170">
@@ -91,15 +91,15 @@
           <!-- 编辑时唯一键不可改，用只读输入框原样显示；新增时从已关联小程序的粉丝里选 -->
           <el-input v-if="form.id" :model-value="userLabel(form.userId)" disabled />
           <el-select v-else v-model="form.userId" filterable remote :remote-method="searchUsers"
-                     :loading="userOptionsLoading" placeholder="输入昵称/手机号/openid 搜索" class="grow">
-            <el-option v-for="u in userOptions" :key="u.miniOpenid" :value="u.miniOpenid"
+                     :loading="userOptionsLoading" placeholder="输入昵称/手机号/userId 搜索" class="grow">
+            <el-option v-for="u in userOptions" :key="u.userId" :value="u.userId"
                        :label="userOptionLabel(u)" />
           </el-select>
           <div v-if="form.id" class="hint">
             用户 + 应用是这条记录的业务唯一键，建好之后不能改
           </div>
           <div v-else class="hint">
-            候选只有已完成关联服务号的小程序用户（最多显示 50 条，可搜索昵称/手机号/openid）
+            候选只有已完成关联服务号的小程序用户（最多显示 50 条，可搜索昵称/手机号/userId）
           </div>
         </el-form-item>
         <el-form-item label="应用">
@@ -145,7 +145,7 @@ const saving = ref(false)
 const form = reactive({})
 
 // 新增授权时的用户下拉。候选来自 /grantableUsers：已关联小程序的粉丝（mini_openid 非空），
-// 服务端最多回 50 条，支持关键字搜索昵称/手机号/openid
+// 服务端最多回 50 条，支持关键字搜索昵称/手机号/userId
 const userOptions = ref([])
 const userOptionsLoading = ref(false)
 
@@ -162,11 +162,11 @@ async function searchUsers(keyword) {
 function userOptionLabel(u) {
   const name = u.nickname || '未填写昵称'
   const phone = u.userPhone ? ` · ${u.userPhone}` : ''
-  return `${name}${phone} · ${u.miniOpenid}`
+  return `${name}${phone} · ${u.userId}`
 }
 
 // 编辑对话框里用户字段只读显示：从当前页列表里找这一行的昵称/手机号拼个可读文案，
-// 找不到（列表已翻页或被筛掉）就退回裸 openid
+// 找不到（列表已翻页或被筛掉）就退回裸 userId
 function userLabel(userId) {
   const row = list.value.find(r => r.userId === userId)
   if (!row) return userId
@@ -220,7 +220,7 @@ function edit(row) {
 
 async function save() {
   if (!(form.userId || '').trim() || !(form.clientCode || '').trim()) {
-    ElMessage.error('用户 openid 与应用不能为空')
+    ElMessage.error('用户与应用不能为空')
     return
   }
 

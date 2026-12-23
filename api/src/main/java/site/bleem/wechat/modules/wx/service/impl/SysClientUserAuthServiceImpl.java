@@ -59,23 +59,20 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
     /**
      * 给授权记录拼上用户昵称、手机号。
      *
-     * user_type=wx_user 时 user_id 是小程序 openid，对应 wx_user.mini_openid。
+     * user_type=wx_user 时 user_id 是 wx_user.user_id。
      * 实体里没有这两个展示字段，所以转成 Map 返回，不污染 SysClientUserAuth。
      */
     private List<Map<String, Object>> attachUserInfo(List<SysClientUserAuth> rows) {
         List<Map<String, Object>> list = new ArrayList<>(rows.size());
         if (rows.isEmpty()) return list;
 
-        List<String> openids = rows.stream()
+        List<String> userIds = rows.stream()
                 .map(SysClientUserAuth::getUserId)
                 .filter(StringUtils::hasText)
                 .distinct()
                 .collect(Collectors.toList());
-        Map<String, WxUser> fanByMiniOpenid = new LinkedHashMap<>();
-        if (!openids.isEmpty()) {
-            wxUserService.list(new QueryWrapper<WxUser>().in("mini_openid", openids))
-                    .forEach(u -> fanByMiniOpenid.put(u.getMiniOpenid(), u));
-        }
+        Map<String, WxUser> fanByUserId = new LinkedHashMap<>();
+        wxUserService.listByUserIds(userIds).forEach(u -> fanByUserId.put(u.getUserId(), u));
 
         for (SysClientUserAuth r : rows) {
             Map<String, Object> m = new LinkedHashMap<>(16);
@@ -89,7 +86,8 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
             m.put("lastLoginAt", r.getLastLoginAt());
             m.put("createTime", r.getCreateTime());
             m.put("updatedAt", r.getUpdatedAt());
-            WxUser fan = fanByMiniOpenid.get(r.getUserId());
+            WxUser fan = fanByUserId.get(r.getUserId());
+            m.put("miniLinked", fan != null && StringUtils.hasText(fan.getMiniOpenid()));
             m.put("nickname", fan == null ? null : fan.getNickname());
             m.put("userPhone", fan == null ? null : fan.getPhone());
             list.add(m);
@@ -103,8 +101,8 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
                 .isNotNull("mini_openid")
                 .ne("mini_openid", "");
         if (StringUtils.hasText(keyword)) {
-            // 按 openid / 昵称 / 手机号模糊找
-            w.and(q -> q.like("mini_openid", keyword)
+            // 按 userId / 昵称 / 手机号模糊找
+            w.and(q -> q.like("user_id", keyword)
                     .or().like("nickname", keyword)
                     .or().like("phone", keyword));
         }
@@ -113,7 +111,7 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
         List<Map<String, Object>> list = new ArrayList<>();
         for (WxUser u : wxUserService.list(w)) {
             Map<String, Object> m = new LinkedHashMap<>(4);
-            m.put("miniOpenid", u.getMiniOpenid());
+            m.put("userId", u.getUserId());
             m.put("nickname", u.getNickname());
             m.put("userPhone", u.getPhone());
             list.add(m);
@@ -122,52 +120,52 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
     }
 
     @Override
-    public List<SysClientUserAuth> listEnabled(String miniOpenid) {
-        if (!StringUtils.hasText(miniOpenid)) return java.util.Collections.emptyList();
+    public List<SysClientUserAuth> listEnabled(String wxUserId) {
+        if (!StringUtils.hasText(wxUserId)) return java.util.Collections.emptyList();
         return this.list(new QueryWrapper<SysClientUserAuth>()
                 .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
-                .eq("user_id", miniOpenid)
+                .eq("user_id", wxUserId)
                 .eq("status", 1));
     }
 
     @Override
-    public boolean hasAccess(String miniOpenid, String clientCode) {
-        if (!StringUtils.hasText(miniOpenid) || !StringUtils.hasText(clientCode)) return false;
+    public boolean hasAccess(String wxUserId, String clientCode) {
+        if (!StringUtils.hasText(wxUserId) || !StringUtils.hasText(clientCode)) return false;
         return this.count(new QueryWrapper<SysClientUserAuth>()
                 .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
-                .eq("user_id", miniOpenid)
+                .eq("user_id", wxUserId)
                 .eq("client_code", clientCode)
                 .eq("status", 1)) > 0;
     }
 
     @Override
-    public void touchLastLogin(String miniOpenid) {
-        if (!StringUtils.hasText(miniOpenid)) return;
+    public void touchLastLogin(String wxUserId) {
+        if (!StringUtils.hasText(wxUserId)) return;
         try {
             this.update(new UpdateWrapper<SysClientUserAuth>()
                     .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
-                    .eq("user_id", miniOpenid)
+                    .eq("user_id", wxUserId)
                     .set("last_login_at", new Date()));
         } catch (Exception e) {
             // 不影响登录主流程
-            logger.warn("[用户应用授权] 更新 last_login_at 失败 miniOpenid={}", miniOpenid, e);
+            logger.warn("[用户应用授权] 更新 last_login_at 失败 wxUserId={}", wxUserId, e);
         }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void claimDefault(String miniOpenid, String clientCode) {
-        if (!StringUtils.hasText(miniOpenid) || !StringUtils.hasText(clientCode)) {
-            throw new RRException("miniOpenid 与 clientCode 不能为空");
+    public void claimDefault(String wxUserId, String clientCode) {
+        if (!StringUtils.hasText(wxUserId) || !StringUtils.hasText(clientCode)) {
+            throw new RRException("userId 与 clientCode 不能为空");
         }
 
         SysClientUserAuth existing = this.getOne(new QueryWrapper<SysClientUserAuth>()
                 .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
-                .eq("user_id", miniOpenid)
+                .eq("user_id", wxUserId)
                 .eq("client_code", clientCode), false);
 
         if (existing == null) {
-            SysClientUserAuth auth = new SysClientUserAuth(miniOpenid, clientCode);
+            SysClientUserAuth auth = new SysClientUserAuth(wxUserId, clientCode);
             auth.setIsDefault(true);
             this.save(auth);
         } else if (!Boolean.TRUE.equals(existing.getIsDefault())) {
@@ -177,11 +175,66 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
         // 清掉该用户其他应用的默认标记，保证至多一条为默认
         this.update(new UpdateWrapper<SysClientUserAuth>()
                 .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
-                .eq("user_id", miniOpenid)
+                .eq("user_id", wxUserId)
                 .ne("client_code", clientCode)
                 .set("is_default", false));
 
-        logger.info("[用户应用授权] 自助开通 miniOpenid={} clientCode={}", miniOpenid, clientCode);
+        logger.info("[用户应用授权] 自助开通 wxUserId={} clientCode={}", wxUserId, clientCode);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void grant(String wxUserId, String clientCode) {
+        if (!StringUtils.hasText(wxUserId) || !StringUtils.hasText(clientCode)) {
+            throw new RRException("userId 与 clientCode 不能为空");
+        }
+        SysClientUserAuth existing = this.getOne(new QueryWrapper<SysClientUserAuth>()
+                .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
+                .eq("user_id", wxUserId)
+                .eq("client_code", clientCode), false);
+        if (existing == null) {
+            this.save(new SysClientUserAuth(wxUserId, clientCode));
+            logger.info("[用户应用授权] 开通 userId={} clientCode={}", wxUserId, clientCode);
+        } else if (!Integer.valueOf(1).equals(existing.getStatus())) {
+            this.update(new UpdateWrapper<SysClientUserAuth>().eq("id", existing.getId()).set("status", 1));
+            logger.info("[用户应用授权] 重新启用 userId={} clientCode={}", wxUserId, clientCode);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adoptMiniOpenidRows(String miniOpenid, String wxUserId) {
+        if (!StringUtils.hasText(miniOpenid) || !StringUtils.hasText(wxUserId) || miniOpenid.equals(wxUserId)) {
+            return;
+        }
+        List<SysClientUserAuth> legacy = this.list(new QueryWrapper<SysClientUserAuth>()
+                .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
+                .eq("user_id", miniOpenid));
+        // 至多一条默认：粉丝名下已有默认应用时，搬过来的行不再带默认
+        boolean hasDefault = this.count(new QueryWrapper<SysClientUserAuth>()
+                .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
+                .eq("user_id", wxUserId)
+                .eq("is_default", true)) > 0;
+        for (SysClientUserAuth row : legacy) {
+            boolean taken = this.count(new QueryWrapper<SysClientUserAuth>()
+                    .eq("user_type", SysClientUserAuth.USER_TYPE_WX_USER)
+                    .eq("user_id", wxUserId)
+                    .eq("client_code", row.getClientCode())) > 0;
+            if (taken) {
+                // 粉丝名下已有这个应用（比如扫码开通过），以粉丝那一行为准
+                this.removeById(row.getId());
+            } else {
+                boolean keepDefault = Boolean.TRUE.equals(row.getIsDefault()) && !hasDefault;
+                hasDefault = hasDefault || keepDefault;
+                this.update(new UpdateWrapper<SysClientUserAuth>().eq("id", row.getId())
+                        .set("user_id", wxUserId)
+                        .set("is_default", keepDefault));
+            }
+        }
+        if (!legacy.isEmpty()) {
+            logger.info("[用户应用授权] 旧授权改挂到粉丝 miniOpenid={} userId={} rows={}",
+                    miniOpenid, wxUserId, legacy.size());
+        }
     }
 
     @Override

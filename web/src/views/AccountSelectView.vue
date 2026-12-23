@@ -116,6 +116,17 @@
         <span class="hint" style="margin-left: 8px">清空 AppID 和 AppSecret，该小程序的登录接口将不可用</span>
       </el-form-item>
 
+      <el-divider content-position="left">扫码绑定回调（选填）</el-divider>
+
+      <el-form-item label="回调域名白名单">
+        <el-input v-model="form.scanCallbackHosts" type="textarea" :rows="2"
+                  placeholder="只填主机名，多个用逗号或换行分隔，如 pco.bleem.site" />
+        <div class="hint">
+          业务系统用推送密钥生成「扫码绑定」二维码时传的 callbackUrl 必须是 https，且主机名精确命中这里的某一项。
+          留空表示不允许任何回调。
+        </div>
+      </el-form-item>
+
       <section class="callback">
         <div>
           <span>消息推送 URL</span>
@@ -191,6 +202,7 @@ function emptyForm() {
     aesKey: '',
     miniAppid: '',
     miniSecret: '',
+    scanCallbackHosts: '',
   }
 }
 
@@ -237,6 +249,8 @@ async function openEdit(item) {
     // appid 不是密钥，回显出来方便改；AppSecret 永远留空，留空即「保持不变」
     miniAppid: account.miniAppid || '',
     miniSecret: '',
+    // 后端存逗号分隔，编辑时一行一个更好读
+    scanCallbackHosts: (account.scanCallbackHosts || '').split(',').filter(Boolean).join('\n'),
   })
   drawerOpen.value = true
 }

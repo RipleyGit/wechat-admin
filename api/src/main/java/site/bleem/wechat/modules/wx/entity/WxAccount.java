@@ -72,6 +72,11 @@ public class WxAccount implements Serializable {
 	 * 和 secret 一样明文存储，接口只回「是否已配置」不回明文
 	 */
 	private String miniSecret;
+	/**
+	 * 扫码回调域名白名单，逗号分隔的主机名（如 pco.bleem.site）。
+	 * POST /wx/scan/qrcode 的 callbackUrl 主机名必须精确命中其中之一，为空时一律拒绝
+	 */
+	private String scanCallbackHosts;
 
 	public WxMpDefaultConfigImpl toWxMpConfigStorage(){
 		WxMpDefaultConfigImpl configStorage = new WxMpDefaultConfigImpl();

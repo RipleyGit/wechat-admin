@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 
 import java.time.Duration;
@@ -33,6 +34,8 @@ public class ScanSessionService {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final WxUserService wxUserService;
+    private final WxAccountService wxAccountService;
+    private final ScanCallbackService scanCallbackService;
 
     /**
      * 处理一次扫码事件：只认本系统签发、且属于当前公众号的 token，其余场景值原样忽略。
@@ -56,7 +59,10 @@ public class ScanSessionService {
         if (user == null || !StringUtils.hasText(user.getNickname())) {
             WxUser fresh = wxUserService.refreshUserInfo(openid, appid);
             if (fresh != null) {
-                user = fresh;
+                // refreshUserInfo 返回的是按微信资料新建的对象，老粉丝走更新分支时不带 user_id，
+                // 回库再取一次，保证结果里一定有 userId
+                WxUser saved = wxUserService.getByOpenid(openid);
+                user = saved != null ? saved : fresh;
             }
         }
 
@@ -74,5 +80,18 @@ public class ScanSessionService {
         redisTemplate.opsForValue().set(RESULT_KEY + token, JSON.toJSONString(result),
             Duration.ofSeconds(ttl == null || ttl <= 0 ? EXPIRE_SECONDS : ttl));
         log.info("[扫码] 记录扫码结果 appid={} openid={} token={}", appid, openid, token);
+
+        // POST /scan/qrcode 生成的码带回调：每次扫码都回调业务方，由业务方判断
+        Object callback = redisTemplate.opsForValue().get(ScanCallbackService.CALLBACK_KEY + token);
+        if (callback != null) {
+            WxAccount account = wxAccountService.getByAppid(appid);
+            scanCallbackService.dispatch(appid, openid, token,
+                user == null ? null : user.getUserId(),
+                user == null ? null : user.getNickname(),
+                user == null ? null : user.getHeadimgurl(),
+                user == null || user.isSubscribe(),
+                account == null ? null : account.getNotifySecret(),
+                JSON.parseObject(String.valueOf(callback)));
+        }
     }
 }

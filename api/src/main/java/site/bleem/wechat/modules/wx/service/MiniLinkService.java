@@ -73,6 +73,7 @@ public class MiniLinkService {
     private final WxUserService wxUserService;
     private final WxMiniAuthService wxMiniAuthService;
     private final WxAccountService wxAccountService;
+    private final SysClientUserAuthService authService;
 
     /** 网页授权回调的对外根地址，要带 context-path /wx，域名须配成服务号「网页授权域名」 */
     @Value("${wx.mini.link-base-url:https://wechat.bleem.site/wx}")
@@ -328,6 +329,12 @@ public class MiniLinkService {
             return setStatus(ticket, STATUS_CONFLICT);
         }
         log.info("[小程序关联] 完成 miniOpenid={} → serviceOpenid={}", miniOpenid, serviceOpenid);
+        try {
+            // 授权表已改以 wx_user.user_id 为键；迁移时还没关联的人，按小程序 openid 记的旧授权在这里改挂过来
+            authService.adoptMiniOpenidRows(miniOpenid, fan.getUserId());
+        } catch (Exception e) {
+            log.error("[小程序关联] 旧授权改挂失败 miniOpenid={} userId={}", miniOpenid, fan.getUserId(), e);
+        }
         return setStatus(ticket, STATUS_LINKED);
     }
 
