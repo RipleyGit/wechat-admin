@@ -13,6 +13,8 @@ import java.util.List;
 @Data
 public class PushTarget {
     private List<String> openids;
+    /** 粉丝 user_id（18 位短码），替代 openid 对外暴露。与 openids 同时存在时取并集 */
+    private List<String> userIds;
     private List<String> phones;
     private List<String> nicknames;
     private List<Integer> tagids;

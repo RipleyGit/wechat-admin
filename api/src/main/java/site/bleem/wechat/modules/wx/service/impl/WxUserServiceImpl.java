@@ -25,6 +25,7 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -194,6 +195,18 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
                 .set("province", form.getProvince())
                 .set("country", form.getCountry())
                 .set("phone", form.getPhone()));
+    }
+
+    @Override
+    public WxUser getByUserId(String userId) {
+        if (!StringUtils.hasText(userId)) return null;
+        return this.getOne(new QueryWrapper<WxUser>().eq("user_id", userId).last("LIMIT 1"), false);
+    }
+
+    @Override
+    public List<WxUser> listByUserIds(List<String> userIds) {
+        if (userIds == null || userIds.isEmpty()) return java.util.Collections.emptyList();
+        return this.list(new QueryWrapper<WxUser>().in("user_id", userIds));
     }
 
     @Override

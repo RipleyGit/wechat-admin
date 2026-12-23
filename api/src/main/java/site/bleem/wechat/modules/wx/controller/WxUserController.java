@@ -33,6 +33,6 @@ public class WxUserController {
     public R getUserInfo(@CookieValue String appid,@CookieValue String openid){
         this.wxMpService.switchoverTo(appid);
         WxUser wxUser = wxUserService.getById(openid);
-        return R.ok().put(wxUser);
+        return R.ok().put(site.bleem.wechat.modules.wx.vo.WxUserPublicVO.from(wxUser));
     }
 }

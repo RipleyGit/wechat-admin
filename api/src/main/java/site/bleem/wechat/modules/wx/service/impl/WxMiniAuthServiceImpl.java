@@ -249,8 +249,13 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
 
     /** 未关联视图：只告诉前端去关联，不下发其他信息 */
     private Map<String, Object> notLinkedView(String miniAppid, String miniOpenid) {
-        Map<String, Object> view = new LinkedHashMap<>(4);
+        WxAccount account = wxAccountService.getByMiniAppid(miniAppid);
+        Map<String, Object> view = new LinkedHashMap<>(6);
         view.put("serviceLinked", false);
+        // 新字段：对外标识
+        view.put("accountId", account != null ? account.getAccountId() : null);
+        // 未关联时没有 wx_user，拿不到 userId，不下发
+        // 旧字段保留：过渡期前端可能仍在读
         view.put("miniAppid", miniAppid);
         view.put("miniOpenid", miniOpenid);
         view.put("appCodes", new ArrayList<String>());
@@ -275,8 +280,13 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
             defaultCode = "";
         }
 
-        Map<String, Object> view = new LinkedHashMap<>(10);
+        WxAccount account = wxAccountService.getByMiniAppid(miniAppid);
+        Map<String, Object> view = new LinkedHashMap<>(14);
         view.put("serviceLinked", true);
+        // 新字段：对外标识
+        view.put("accountId", account != null ? account.getAccountId() : null);
+        view.put("userId", fan.getUserId());
+        // 旧字段保留：过渡期前端可能仍在读
         view.put("miniAppid", miniAppid);
         view.put("miniOpenid", miniOpenid);
         view.put("nickname", fan.getNickname());

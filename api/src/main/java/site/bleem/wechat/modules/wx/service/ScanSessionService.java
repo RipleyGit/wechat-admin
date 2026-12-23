@@ -62,6 +62,8 @@ public class ScanSessionService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "scanned");
+        result.put("userId", user == null ? null : user.getUserId());
+        // 旧字段保留：过渡期调用方可能仍在读
         result.put("openid", openid);
         result.put("nickname", user == null ? null : user.getNickname());
         result.put("headimgurl", user == null ? null : user.getHeadimgurl());

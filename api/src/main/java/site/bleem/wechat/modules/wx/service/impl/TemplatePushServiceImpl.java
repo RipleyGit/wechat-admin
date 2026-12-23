@@ -254,6 +254,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         LinkedHashMap<String, String> resolved = new LinkedHashMap<>();
         int requested = 0;
 
+        // user_id（18 位短码）→ 反查 openid
+        if (!CollectionUtils.isEmpty(targets.getUserIds())) {
+            requested += targets.getUserIds().size();
+            resolveByUserIds(appid, targets.getUserIds(), resolved, errors, unsubscribed);
+        }
         // openid
         if (!CollectionUtils.isEmpty(targets.getOpenids())) {
             requested += targets.getOpenids().size();
@@ -329,6 +334,22 @@ public class TemplatePushServiceImpl implements TemplatePushService {
                 .collect(Collectors.toList());
         if (!missing.isEmpty()) {
             errors.add("以下 openid 不在公众号粉丝中：" + String.join(", ", missing));
+        }
+        collectSubscribed(fans, resolved, unsubscribed);
+    }
+
+    private void resolveByUserIds(String appid, List<String> userIds,
+                                  Map<String, String> resolved, List<String> errors,
+                                  List<String> unsubscribed) {
+        List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
+                .eq("appid", appid)
+                .in("user_id", userIds));
+        Set<String> found = fans.stream().map(WxUser::getUserId).collect(Collectors.toSet());
+        List<String> missing = userIds.stream()
+                .filter(u -> !found.contains(u))
+                .collect(Collectors.toList());
+        if (!missing.isEmpty()) {
+            errors.add("以下 userId 不在公众号粉丝中：" + String.join(", ", missing));
         }
         collectSubscribed(fans, resolved, unsubscribed);
     }
@@ -443,6 +464,17 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         WxMpTemplateMessage.MiniProgram miniProgram = buildMiniProgram(form.getMiniprogram());
         String batchId = batch.getBatchId();
 
+        // openid → userId 映射，失败结果里返回 userId 而不是 openid
+        Map<String, String> openid2UserId = new LinkedHashMap<>();
+        if (!openids.isEmpty()) {
+            List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>().in("openid", openids));
+            for (WxUser fan : fans) {
+                if (StringUtils.hasText(fan.getUserId())) {
+                    openid2UserId.put(fan.getOpenid(), fan.getUserId());
+                }
+            }
+        }
+
         TemplatePushResult result = new TemplatePushResult();
         result.setBatchId(batchId);
         result.setRequested(batch.getRequestedCount());
@@ -466,7 +498,8 @@ public class TemplatePushServiceImpl implements TemplatePushService {
             } catch (Exception e) {
                 log.warn("[通用推送] 单条发送失败 appid={} openid={} batchId={}", appid, openid, batchId, e);
                 if (result.getFailures().size() < MAX_FAILURES_IN_RESPONSE) {
-                    result.getFailures().add(new TemplatePushResult.Failure(openid, brief(e.getMessage())));
+                    result.getFailures().add(new TemplatePushResult.Failure(
+                            openid, openid2UserId.get(openid), brief(e.getMessage())));
                 }
                 logTemplateMsgFail(openid, form, appid, miniProgram, data, e.getMessage(), batchId);
             }

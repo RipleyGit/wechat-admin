@@ -22,14 +22,18 @@ public class TemplatePushResult {
 
     @Data
     public static class Failure {
+        /** 对外标识 */
+        private String userId;
+        /** 旧字段，过渡期保留 */
         private String openid;
         private String reason;
 
         public Failure() {
         }
 
-        public Failure(String openid, String reason) {
+        public Failure(String openid, String userId, String reason) {
             this.openid = openid;
+            this.userId = userId;
             this.reason = reason;
         }
     }

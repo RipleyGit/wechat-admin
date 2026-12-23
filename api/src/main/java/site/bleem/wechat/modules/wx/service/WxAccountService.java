@@ -39,6 +39,11 @@ public interface WxAccountService extends IService<WxAccount> {
     WxAccount getByMiniAppid(String miniAppid);
 
     /**
+     * 按 account_id（18 位短码）找公众号，找不到返回 null
+     */
+    WxAccount getByAccountId(String accountId);
+
+    /**
      * 生成新的推送密钥并写库，旧密钥立即失效
      * @return 新密钥明文
      */

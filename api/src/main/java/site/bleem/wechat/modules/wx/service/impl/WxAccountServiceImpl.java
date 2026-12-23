@@ -103,6 +103,12 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     }
 
     @Override
+    public WxAccount getByAccountId(String accountId) {
+        if (!StringUtils.hasText(accountId)) return null;
+        return this.getOne(new QueryWrapper<WxAccount>().eq("account_id", accountId).last("LIMIT 1"), false);
+    }
+
+    @Override
     public String regenerateNotifySecret(String appid) {
         byte[] bytes = new byte[NOTIFY_SECRET_BYTES];
         SECURE_RANDOM.nextBytes(bytes);

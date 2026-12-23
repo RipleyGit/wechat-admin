@@ -60,6 +60,16 @@ public interface WxUserService extends IService<WxUser> {
     void updateEditable(WxUserEditForm form, String appid) throws WxErrorException;
 
     /**
+     * 按 user_id（18 位短码）查粉丝，找不到返回 null
+     */
+    WxUser getByUserId(String userId);
+
+    /**
+     * 批量按 user_id 查粉丝
+     */
+    List<WxUser> listByUserIds(List<String> userIds);
+
+    /**
      * 取消关注，更新关注状态
      *
      * @param openid
