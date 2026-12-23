@@ -244,7 +244,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         if (StringUtils.hasText(fan.getPhone())) extra.put("phone", fan.getPhone());
         if (StringUtils.hasText(fan.getHeadimgurl())) extra.put("avatar", fan.getHeadimgurl());
 
-        return tokenSigner.issue(clientCode, miniOpenid, miniAppid, extra);
+        return tokenSigner.issue(clientCode, fan.getUserId(), miniOpenid, miniAppid, extra);
     }
 
     /** 未关联视图：只告诉前端去关联，不下发其他信息 */

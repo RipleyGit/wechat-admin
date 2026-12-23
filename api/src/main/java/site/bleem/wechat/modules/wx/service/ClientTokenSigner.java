@@ -80,11 +80,12 @@ public class ClientTokenSigner {
      * 签发一个授权码。
      *
      * @param clientCode 目标应用 code，放进 aud
-     * @param miniOpenid 小程序 openid，放进 sub
+     * @param userId     粉丝 wx_user.user_id，放进 sub
+     * @param miniOpenid 小程序 openid，放进 mini_openid（子应用从按 openid 识别用户迁移过来时用）
      * @param miniAppid  门户小程序 appid
      * @param extra      额外放进 payload 的展示字段（nickname/phone/avatar），可为 null
      */
-    public Map<String, Object> issue(String clientCode, String miniOpenid, String miniAppid,
+    public Map<String, Object> issue(String clientCode, String userId, String miniOpenid, String miniAppid,
                                      Map<String, Object> extra) {
         if (!isReady()) {
             throw new RRException("子应用授权码签发未启用：服务端未配置签名私钥");
@@ -95,11 +96,12 @@ public class ClientTokenSigner {
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
             .issuer(ISSUER)
             .audience(clientCode)
-            .subject(miniOpenid)
+            .subject(userId)
             .jwtID(UUID.randomUUID().toString().replace("-", ""))
             .issueTime(now)
             .expirationTime(exp)
-            .claim("mini_appid", miniAppid);
+            .claim("mini_appid", miniAppid)
+            .claim("mini_openid", miniOpenid);
         if (extra != null) {
             extra.forEach(claims::claim);
         }
