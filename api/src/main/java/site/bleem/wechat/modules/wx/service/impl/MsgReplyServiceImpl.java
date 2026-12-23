@@ -39,6 +39,8 @@ public class MsgReplyServiceImpl implements MsgReplyService {
     Long autoReplyInterval;
     @Autowired
     WxMsgService wxMsgService;
+    @Autowired
+    site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
 
     /**
      * 根据规则配置通过微信客服消息接口自动回复消息
@@ -53,7 +55,9 @@ public class MsgReplyServiceImpl implements MsgReplyService {
     @Override
     public boolean tryAutoReply(String appid, boolean exactMatch, String toUser, String keywords) {
         try {
-            List<MsgReplyRule> rules = msgReplyRuleService.getMatchedRules(appid,exactMatch, keywords);
+            // 微信推送只带 appid，规则按 account_id 归属
+            List<MsgReplyRule> rules = msgReplyRuleService.getMatchedRules(
+                    wxAccountService.accountIdOf(appid), exactMatch, keywords);
             if (rules.isEmpty()) {
                 return false;
             }

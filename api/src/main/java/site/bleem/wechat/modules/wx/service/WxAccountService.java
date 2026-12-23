@@ -50,6 +50,22 @@ public interface WxAccountService extends IService<WxAccount> {
     WxAccount getByAppid(String appid);
 
     /**
+     * account_id → appid，调微信接口前用。查不到返回 null。
+     * 两者一一对应且创建后不变，结果缓存在进程内
+     */
+    String appidOf(String accountId);
+
+    /**
+     * appid → account_id，写业务表时同步填 account_id 用。查不到返回 null。缓存同上
+     */
+    String accountIdOf(String appid);
+
+    /**
+     * 按 account_id 删除，并从运行时移除对应的公众号配置
+     */
+    boolean removeByAccountIds(Collection<String> accountIds);
+
+    /**
      * 按微信 appid 批量查
      */
     List<WxAccount> listByAppids(Collection<String> appids);
@@ -63,6 +79,6 @@ public interface WxAccountService extends IService<WxAccount> {
      * 生成新的推送密钥并写库，旧密钥立即失效
      * @return 新密钥明文
      */
-    String regenerateNotifySecret(String appid);
+    String regenerateNotifySecret(String accountId);
 }
 

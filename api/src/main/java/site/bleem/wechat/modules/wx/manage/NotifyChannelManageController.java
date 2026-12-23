@@ -1,6 +1,9 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
+import site.bleem.wechat.modules.wx.service.impl.NotifyServiceImpl;
+import site.bleem.wechat.common.exception.RRException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -46,10 +49,8 @@ import java.util.stream.Collectors;
 public class NotifyChannelManageController {
     private final NotifyService notifyService;
     private final WxUserService wxUserService;
+    private final WxAccountService wxAccountService;
     private final RedisTemplate<String, Object> redisTemplate;
-
-    /** 收件人分隔符，与 NotifyServiceImpl.resolveRecipients 的切分口径一致 */
-    private static final String RECIPIENT_SPLIT = "[,，\\s]+";
 
     /**
      * 列表
@@ -57,12 +58,13 @@ public class NotifyChannelManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:notifychannel:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
-        params.put("appid", appid);
+    public R list(@CurrentAccountId String accountId, @RequestParam Map<String, Object> params) {
+        params.remove("appid");
+        params.put("accountId", accountId);
         PageUtils page = notifyService.queryPage(params);
         if (page.getList() != null) {
             for (Object row : page.getList()) {
-                if (row instanceof NotifyChannel) recipientToUserIds((NotifyChannel) row, appid);
+                if (row instanceof NotifyChannel) recipientToView((NotifyChannel) row);
             }
         }
         return R.ok().put(page);
@@ -74,12 +76,12 @@ public class NotifyChannelManageController {
     @GetMapping("/info/{id}")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "详情")
-    public R info(@CurrentAppid String appid, @PathVariable("id") Long id) {
+    public R info(@CurrentAccountId String accountId, @PathVariable("id") Long id) {
         NotifyChannel channel = notifyService.getById(id);
-        if (!belongsTo(channel, appid)) {
+        if (!belongsTo(channel, accountId)) {
             return R.ok().put((Object) null);
         }
-        recipientToUserIds(channel, appid);
+        recipientToView(channel);
         return R.ok().put(channel);
     }
 
@@ -92,9 +94,9 @@ public class NotifyChannelManageController {
     @GetMapping("/{id}/qrcode")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "生成通道模板二维码")
-    public R qrcode(@CurrentAppid String appid, @PathVariable("id") Long id) {
+    public R qrcode(@CurrentAccountId String accountId, @PathVariable("id") Long id) {
         NotifyChannel channel = notifyService.getById(id);
-        if (!belongsTo(channel, appid)) {
+        if (!belongsTo(channel, accountId)) {
             return R.error("通道不存在");
         }
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -109,19 +111,20 @@ public class NotifyChannelManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:notifychannel:save")
     @ApiOperation(value = "保存")
-    public R save(@CurrentAppid String appid, @RequestBody NotifyChannel channel) {
-        // appid 一律用 Cookie 里的，不信请求体，避免往别的公众号名下塞通道
-        channel.setAppid(appid);
+    public R save(@CurrentAccountId String accountId, @RequestBody NotifyChannel channel) {
+        // 归属一律用 Cookie 里的公众号，不信请求体，避免往别的公众号名下塞通道
+        channel.setAccountId(accountId);
+        channel.setAppid(wxAccountService.appidOf(accountId));
         channel.setId(null);
         R invalid = validate(channel);
         if (invalid != null) {
             return invalid;
         }
-        if (notifyService.getByCode(appid, channel.getCode()) != null) {
+        if (notifyService.getByCode(accountId, channel.getCode()) != null) {
             return R.error("通道标识[" + channel.getCode() + "]已存在");
         }
         normalize(channel);
-        recipientToOpenids(channel, appid);
+        recipientFromForm(channel);
         notifyService.save(channel);
 
         return R.ok();
@@ -133,12 +136,13 @@ public class NotifyChannelManageController {
     @PostMapping("/update")
     @RequiresPermissions("wx:notifychannel:update")
     @ApiOperation(value = "修改")
-    public R update(@CurrentAppid String appid, @RequestBody NotifyChannel channel) {
+    public R update(@CurrentAccountId String accountId, @RequestBody NotifyChannel channel) {
         NotifyChannel exists = notifyService.getById(channel.getId());
-        if (!belongsTo(exists, appid)) {
+        if (!belongsTo(exists, accountId)) {
             return R.error("通道不存在");
         }
-        channel.setAppid(appid);
+        channel.setAccountId(accountId);
+        channel.setAppid(exists.getAppid());
         // code 是网关地址的一部分，改了等于换地址，调用方那边会静默失败，不给改
         channel.setCode(exists.getCode());
         // 没传的字段沿用库里的值，不能拿新建时的默认值去填：
@@ -148,7 +152,7 @@ public class NotifyChannelManageController {
         if (invalid != null) {
             return invalid;
         }
-        recipientToOpenids(channel, appid);
+        recipientFromForm(channel);
         notifyService.updateById(channel);
 
         return R.ok();
@@ -160,9 +164,9 @@ public class NotifyChannelManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:notifychannel:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CurrentAppid String appid, @RequestBody Long[] ids) {
+    public R delete(@CurrentAccountId String accountId, @RequestBody Long[] ids) {
         for (Long id : ids) {
-            if (!belongsTo(notifyService.getById(id), appid)) {
+            if (!belongsTo(notifyService.getById(id), accountId)) {
                 return R.error("通道不存在");
             }
         }
@@ -180,10 +184,10 @@ public class NotifyChannelManageController {
     @PostMapping("/preview")
     @RequiresPermissions("wx:notifychannel:info")
     @ApiOperation(value = "预览渲染结果")
-    public R preview(@CurrentAppid String appid, @RequestBody JSONObject body) {
+    public R preview(@CurrentAccountId String accountId, @RequestBody JSONObject body) {
         Long id = body.getLong("id");
         NotifyChannel channel = id == null ? null : notifyService.getById(id);
-        if (id != null && !belongsTo(channel, appid)) {
+        if (id != null && !belongsTo(channel, accountId)) {
             return R.error("通道不存在");
         }
         String template = body.getString("contentTemplate");
@@ -204,9 +208,9 @@ public class NotifyChannelManageController {
     @PostMapping("/send")
     @RequiresPermissions("wx:notifychannel:send")
     @ApiOperation(value = "手动发送")
-    public R send(@CurrentAppid String appid, @RequestBody JSONObject body) {
+    public R send(@CurrentAccountId String accountId, @RequestBody JSONObject body) {
         NotifyChannel channel = notifyService.getById(body.getLong("id"));
-        if (!belongsTo(channel, appid)) {
+        if (!belongsTo(channel, accountId)) {
             return R.error("通道不存在");
         }
         // 停用的通道手动也不让发：停用就是「先别发了」，页面上绕过去就没意义了
@@ -232,8 +236,9 @@ public class NotifyChannelManageController {
     @GetMapping("/logs")
     @RequiresPermissions("wx:notifychannel:list")
     @ApiOperation(value = "推送记录")
-    public R logs(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
-        params.put("appid", appid);
+    public R logs(@CurrentAccountId String accountId, @RequestParam Map<String, Object> params) {
+        params.remove("appid");
+        params.put("accountId", accountId);
         PageUtils page = notifyService.queryLogPage(params);
 
         return R.ok().put(page);
@@ -244,56 +249,57 @@ public class NotifyChannelManageController {
      *
      * getById 是全表查，不带 appid 条件，多公众号下不校验就能改到别人的通道。
      */
-    private boolean belongsTo(NotifyChannel channel, String appid) {
-        return channel != null && channel.getAppid() != null && channel.getAppid().equals(appid);
+    private boolean belongsTo(NotifyChannel channel, String accountId) {
+        return channel != null && channel.getAccountId() != null && channel.getAccountId().equals(accountId);
     }
 
     /**
-     * 收件人列表对外用 user_id，存库仍是 openid。recipientType=openid 时才翻译。
-     * <p>
-     * 翻译失败（找不到对应粉丝）的 token 原样保留：既兼容旧页面直填 openid，
-     * 也不会在运营手误时静默吞掉收件人。
+     * 「指定粉丝」对外显示 user_id：业务列 recipient_user_ids 直接给前端（放在 recipientValue 里，
+     * 页面就编辑这一个字段）。迁移前的旧通道只有 openid 时，现场换成 user_id
      */
-    private void recipientToUserIds(NotifyChannel channel, String appid) {
-        if (channel == null || !NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())
-                || !StringUtils.hasText(channel.getRecipientValue())) {
+    private void recipientToView(NotifyChannel channel) {
+        if (channel == null || !NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())) {
             return;
         }
-        List<String> openids = splitRecipients(channel.getRecipientValue());
-        if (openids.isEmpty()) return;
-        Map<String, String> userIdByOpenid = new LinkedHashMap<>();
-        for (WxUser u : wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid).in("openid", openids))) {
-            userIdByOpenid.put(u.getOpenid(), u.getUserId());
+        if (!StringUtils.hasText(channel.getRecipientUserIds())) {
+            List<String> openids = NotifyServiceImpl.splitRecipients(channel.getRecipientValue());
+            Map<String, String> userIdByOpenid = wxUserService.userIdsByOpenids(openids);
+            channel.setRecipientUserIds(openids.stream()
+                    .map(o -> userIdByOpenid.getOrDefault(o, o))
+                    .collect(Collectors.joining(",")));
         }
-        channel.setRecipientValue(openids.stream()
-                .map(o -> userIdByOpenid.getOrDefault(o, o))
-                .collect(Collectors.joining(",")));
+        channel.setRecipientValue(channel.getRecipientUserIds());
     }
 
-    private void recipientToOpenids(NotifyChannel channel, String appid) {
-        if (channel == null || !NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())
-                || !StringUtils.hasText(channel.getRecipientValue())) {
+    /**
+     * 表单里的收件人（user_id；旧页面可能填 openid）按当前公众号查出粉丝，
+     * 写 recipient_user_ids（业务读它）并同步 recipient_value（openid）。找不到的直接报错
+     */
+    private void recipientFromForm(NotifyChannel channel) {
+        if (!NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())) {
+            channel.setRecipientUserIds(null);
             return;
         }
-        List<String> tokens = splitRecipients(channel.getRecipientValue());
-        if (tokens.isEmpty()) return;
-        Map<String, String> openidByUserId = new LinkedHashMap<>();
-        for (WxUser u : wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid).in("user_id", tokens))) {
-            openidByUserId.put(u.getUserId(), u.getOpenid());
+        // 页面编辑的是 recipientValue；recipientUserIds 可能是列表接口回显后原样带回的旧值，只作兜底
+        String raw = StringUtils.hasText(channel.getRecipientValue())
+                ? channel.getRecipientValue() : channel.getRecipientUserIds();
+        List<String> tokens = NotifyServiceImpl.splitRecipients(raw);
+        Map<String, WxUser> fanByToken = new LinkedHashMap<>();
+        if (!tokens.isEmpty()) {
+            for (WxUser fan : wxUserService.list(new QueryWrapper<WxUser>()
+                    .eq("account_id", channel.getAccountId())
+                    .and(w -> w.in("user_id", tokens).or().in("openid", tokens)))) {
+                fanByToken.put(fan.getUserId(), fan);
+                fanByToken.put(fan.getOpenid(), fan);
+            }
         }
-        channel.setRecipientValue(tokens.stream()
-                .map(t -> openidByUserId.getOrDefault(t, t))
-                .collect(Collectors.joining(",")));
-    }
-
-    private List<String> splitRecipients(String value) {
-        List<String> result = new ArrayList<>();
-        for (String token : value.split(RECIPIENT_SPLIT)) {
-            if (StringUtils.hasText(token)) result.add(token.trim());
+        List<String> missing = tokens.stream().filter(t -> !fanByToken.containsKey(t)).collect(Collectors.toList());
+        if (!missing.isEmpty()) {
+            throw new RRException("以下粉丝不存在：" + String.join(", ", missing));
         }
-        return result;
+        List<WxUser> fans = tokens.stream().map(fanByToken::get).distinct().collect(Collectors.toList());
+        channel.setRecipientUserIds(fans.stream().map(WxUser::getUserId).collect(Collectors.joining(",")));
+        channel.setRecipientValue(fans.stream().map(WxUser::getOpenid).collect(Collectors.joining(",")));
     }
 
     /**

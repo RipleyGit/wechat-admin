@@ -28,13 +28,14 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
         String matchValue = (String) params.get("matchValue");
-        String appid = (String) params.get("appid");
+        String accountId = (String) params.get("accountId");
+        // 本公众号的规则 + 通用规则（account_id 为空）。原来这里 or 没包括号，
+        // like 条件只挂在通用规则那一支上，按关键词搜不到本公众号的规则
         IPage<MsgReplyRule> page = this.page(
             new Query<MsgReplyRule>().getPage(params),
             new QueryWrapper<MsgReplyRule>()
-                    .eq(StringUtils.hasText(appid), "appid", appid)
-                    .or()
-                    .apply("appid is null or appid = ''")
+                    .and(w -> w.eq(StringUtils.hasText(accountId), "account_id", accountId)
+                            .or().isNull("account_id"))
                     .like(StringUtils.hasText(matchValue), "match_value", matchValue)
                     .orderByDesc("update_time")
         );
@@ -121,35 +122,35 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
      * 筛选符合条件的回复规则
      *
      *
-     * @param appid 公众号appid
+     * @param accountId 公众号 account_id
      * @param exactMatch 是否精确匹配
      * @param keywords   关键词
      * @return 规则列表
      */
     @Override
-    public List<MsgReplyRule> getMatchedRules(String appid, boolean exactMatch, String keywords) {
+    public List<MsgReplyRule> getMatchedRules(String accountId, boolean exactMatch, String keywords) {
         LocalTime now = LocalTime.now();
         return this.getValidRules().stream()
                 .filter(rule->isTrigger(rule, MsgReplyRule.TRIGGER_KEYWORD)) // 欢迎语/收尾提醒不参与关键词匹配
                 .filter(rule->!MsgReplyRule.REPLY_TYPE_FORWARD.equals(rule.getReplyType())) // 转发规则由 MsgForwardService 处理
-                .filter(rule->!StringUtils.hasText(rule.getAppid()) || appid.equals(rule.getAppid())) // 检测是否是对应公众号的规则，如果appid为空则为通用规则
+                .filter(rule->belongsTo(rule, accountId)) // 检测是否是对应公众号的规则，account_id 为空则为通用规则
                 .filter(rule->isEffectiveAt(rule, now))
                 .filter(rule->isMatch(exactMatch || rule.isExactMatch(),rule.getMatchValue().split(","),keywords)) //检测是否符合匹配规则
                 .collect(Collectors.toList());
     }
 
     @Override
-    public List<MsgReplyRule> getMatchedForwardRules(String appid, String eventType, String scene) {
+    public List<MsgReplyRule> getMatchedForwardRules(String accountId, String eventType, String scene) {
         LocalTime now = LocalTime.now();
         return this.getValidForwardRules().stream()
-                .filter(rule->!StringUtils.hasText(rule.getAppid()) || appid.equals(rule.getAppid()))
+                .filter(rule->belongsTo(rule, accountId))
                 .filter(rule->isEffectiveAt(rule, now))
                 .filter(rule->isForwardEventMatch(rule, eventType, scene))
                 .collect(Collectors.toList());
     }
 
     @Override
-    public List<MsgReplyRule> listByTrigger(String appid, String triggerType) {
+    public List<MsgReplyRule> listByTrigger(String accountId, String triggerType) {
         LocalTime now = LocalTime.now();
         return msgReplyRuleMapper.selectList(new QueryWrapper<MsgReplyRule>()
                         .eq("status", 1)
@@ -157,9 +158,14 @@ public class MsgReplyRuleServiceImpl extends ServiceImpl<MsgReplyRuleMapper, Msg
                         .orderByDesc("priority")
                         .orderByAsc("rule_id"))
                 .stream()
-                .filter(rule -> !StringUtils.hasText(rule.getAppid()) || appid.equals(rule.getAppid()))
+                .filter(rule -> belongsTo(rule, accountId))
                 .filter(rule -> isEffectiveAt(rule, now))
                 .collect(Collectors.toList());
+    }
+
+    /** 规则属于该公众号，或是通用规则（account_id 为空） */
+    private static boolean belongsTo(MsgReplyRule rule, String accountId) {
+        return !StringUtils.hasText(rule.getAccountId()) || rule.getAccountId().equals(accountId);
     }
 
     /**

@@ -34,10 +34,13 @@ public class MsgForwardServiceImpl implements MsgForwardService {
     private static final int TIMEOUT_MILLIS = 3000;
 
     private final MsgReplyRuleService msgReplyRuleService;
+    private final site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
     private final RestTemplate restTemplate;
 
-    public MsgForwardServiceImpl(MsgReplyRuleService msgReplyRuleService) {
+    public MsgForwardServiceImpl(MsgReplyRuleService msgReplyRuleService,
+                                 site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService) {
         this.msgReplyRuleService = msgReplyRuleService;
+        this.wxAccountService = wxAccountService;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(TIMEOUT_MILLIS);
         factory.setReadTimeout(TIMEOUT_MILLIS);
@@ -60,7 +63,8 @@ public class MsgForwardServiceImpl implements MsgForwardService {
         if (!unsubscribe && !StringUtils.hasText(scene)) {
             return Collections.emptyList();
         }
-        return msgReplyRuleService.getMatchedForwardRules(appid, event, scene);
+        // 微信推送只带 appid，规则按 account_id 归属
+        return msgReplyRuleService.getMatchedForwardRules(wxAccountService.accountIdOf(appid), event, scene);
     }
 
     @Override

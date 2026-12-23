@@ -1,6 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -30,6 +30,8 @@ import site.bleem.wechat.common.utils.R;
 @Api(tags = {"自动回复规则-管理后台"})
 public class MsgReplyRuleManageController {
     @Autowired
+    private site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+    @Autowired
     private MsgReplyRuleService msgReplyRuleService;
     @Autowired
     private WxMpService wxMpService;
@@ -40,8 +42,8 @@ public class MsgReplyRuleManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:msgreplyrule:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
-        params.put("appid",appid);
+    public R list(@CurrentAccountId String accountId,@RequestParam Map<String, Object> params) {
+        params.put("accountId",accountId);
         PageUtils page = msgReplyRuleService.queryPage(params);
 
         return R.ok().put(page);
@@ -68,6 +70,7 @@ public class MsgReplyRuleManageController {
     @ApiOperation(value = "保存")
     public R save(@RequestBody MsgReplyRule msgReplyRule) {
         checkForwardTarget(msgReplyRule);
+        normalizeAccount(msgReplyRule);
         msgReplyRuleService.save(msgReplyRule);
 
         return R.ok();
@@ -81,9 +84,29 @@ public class MsgReplyRuleManageController {
     @ApiOperation(value = "修改")
     public R update(@RequestBody MsgReplyRule msgReplyRule) {
         checkForwardTarget(msgReplyRule);
+        normalizeAccount(msgReplyRule);
         msgReplyRuleService.updateById(msgReplyRule);
 
         return R.ok();
+    }
+
+    /**
+     * 规则的公众号归属以 account_id 为准，appid 跟着同步。两个都空是通用规则（现有规则都是）。
+     * 旧页面只传 appid 时换成 account_id
+     */
+    private void normalizeAccount(MsgReplyRule rule) {
+        if (org.springframework.util.StringUtils.hasText(rule.getAccountId())) {
+            String appid = wxAccountService.appidOf(rule.getAccountId());
+            if (appid == null) {
+                throw new site.bleem.wechat.common.exception.RRException("公众号不存在");
+            }
+            rule.setAppid(appid);
+        } else if (org.springframework.util.StringUtils.hasText(rule.getAppid())) {
+            rule.setAccountId(wxAccountService.accountIdOf(rule.getAppid()));
+        } else {
+            rule.setAppid(null);
+            rule.setAccountId(null);
+        }
     }
 
     private void checkForwardTarget(MsgReplyRule msgReplyRule) {

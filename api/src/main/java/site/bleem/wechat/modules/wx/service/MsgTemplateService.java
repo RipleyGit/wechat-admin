@@ -27,17 +27,14 @@ public interface MsgTemplateService extends IService<MsgTemplate> {
     PageUtils queryPage(Map<String, Object> params);
 
     /**
-     * 通过模板名称查询
-     *
-     * @param name
-     * @return
+     * 通过模板名称查询（限定在该公众号下）
      */
-    MsgTemplate selectByName(String name);
+    MsgTemplate selectByName(String accountId, String name);
 
     /**
      * 同步公众号已添加的消息模板
      * @throws WxErrorException
      */
-    void syncWxTemplate(String appid, List<WxMpTemplate> allPrivateTemplateList) throws WxErrorException;
+    void syncWxTemplate(String accountId, List<WxMpTemplate> allPrivateTemplateList) throws WxErrorException;
 }
 

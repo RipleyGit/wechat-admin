@@ -28,10 +28,14 @@ public class WxMsg implements Serializable {
 	@TableId
 	private Long id;
 	private String appid;
+	/** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+	private String accountId;
 	/**
 	 * 微信用户ID
 	 */
 	private String openid;
+	/** 粉丝 wx_user.user_id。业务查询按它关联，openid 只用于调微信接口 */
+	private String userId;
 	/**
 	 * 消息方向
 	 */

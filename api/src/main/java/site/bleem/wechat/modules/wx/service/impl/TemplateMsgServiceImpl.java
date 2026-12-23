@@ -32,6 +32,8 @@ public class TemplateMsgServiceImpl implements TemplateMsgService {
     Logger logger = LoggerFactory.getLogger(this.getClass());
     @Autowired
     private TemplateMsgLogService templateMsgLogService;
+    @Autowired
+    private site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
     private final WxMpService wxService;
     @Autowired
     MsgTemplateService msgTemplateService;
@@ -59,8 +61,10 @@ public class TemplateMsgServiceImpl implements TemplateMsgService {
 
     @Override
 	@Async
-    public void sendMsgBatch(TemplateMsgBatchForm form, String appid) {
+    public void sendMsgBatch(TemplateMsgBatchForm form, String accountId) {
 		logger.info("批量发送模板消息任务开始,参数：{}",form.toString());
+        // 筛粉丝按 account_id，发消息调微信用 appid
+        String appid = wxAccountService.appidOf(accountId);
         wxService.switchover(appid);
 		WxMpTemplateMessage.WxMpTemplateMessageBuilder builder = WxMpTemplateMessage.builder()
 				.templateId(form.getTemplateId())
@@ -72,7 +76,8 @@ public class TemplateMsgServiceImpl implements TemplateMsgService {
             filterParams=new HashMap<>(8);
         }
 		long currentPage=1L,totalPages=Long.MAX_VALUE;
-		filterParams.put("appid",appid);
+		filterParams.remove("appid");
+		filterParams.put("accountId",accountId);
         filterParams.put("limit","500");
 		while (currentPage<=totalPages){
 			filterParams.put("page",String.valueOf(currentPage));

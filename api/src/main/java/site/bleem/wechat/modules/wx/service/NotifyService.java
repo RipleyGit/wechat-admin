@@ -16,9 +16,9 @@ public interface NotifyService extends IService<NotifyChannel> {
     PageUtils queryPage(Map<String, Object> params);
 
     /**
-     * code 只在公众号内唯一，所以必须带上 appid
+     * code 只在公众号内唯一，所以必须带上 accountId
      */
-    NotifyChannel getByCode(String appid, String code);
+    NotifyChannel getByCode(String accountId, String code);
 
     /**
      * 按通道推送

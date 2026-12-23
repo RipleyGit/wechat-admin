@@ -1,8 +1,7 @@
 package site.bleem.wechat.modules.wx.controller;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -92,12 +91,12 @@ public class WxConsoleController extends AbstractController {
     }
 
     @GetMapping("/context")
-    public R context(@CurrentAppid(required = false) String appid) {
-        wxAccountAccessService.assertAccessible(getUserId(), appid);
-        WxAccount account = wxAccountService.getByAppid(appid);
+    public R context(@CurrentAccountId(required = false) String accountId) {
+        wxAccountAccessService.assertAccessible(getUserId(), accountId);
+        WxAccount account = wxAccountService.getByAccountId(accountId);
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>(2);
-        data.put("accountId", account == null ? null : account.getAccountId());
-        data.put("appid", appid);
+        data.put("accountId", accountId);
+        data.put("appid", account == null ? null : account.getAppid());
         return R.ok().put(data);
     }
 }

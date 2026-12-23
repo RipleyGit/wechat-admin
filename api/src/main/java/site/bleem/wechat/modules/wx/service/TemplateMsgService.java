@@ -12,7 +12,7 @@ public interface TemplateMsgService {
     /**
      * 批量消息发送
      * @param form
-     * @param appid
+     * @param accountId 公众号 account_id，按它筛粉丝
      */
-    void sendMsgBatch(TemplateMsgBatchForm form,String appid);
+    void sendMsgBatch(TemplateMsgBatchForm form,String accountId);
 }

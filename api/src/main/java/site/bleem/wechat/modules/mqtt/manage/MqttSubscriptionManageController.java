@@ -1,6 +1,6 @@
 package site.bleem.wechat.modules.mqtt.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
 import com.alibaba.fastjson.JSONObject;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -36,24 +36,26 @@ public class MqttSubscriptionManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:mqtt:list")
     @ApiOperation(value = "订阅列表")
-    public R list(@CurrentAppid String appid, @RequestParam Map<String, Object> params) {
-        params.put("appid", appid);
+    public R list(@CurrentAccountId String accountId, @RequestParam Map<String, Object> params) {
+        params.remove("appid");
+        params.put("accountId", accountId);
         return R.ok().put(subscriptionService.queryPage(params));
     }
 
     @GetMapping("/forward/{id}")
     @RequiresPermissions("wx:mqtt:list")
     @ApiOperation(value = "查询某订阅的转发配置")
-    public R getForward(@PathVariable("id") Long id) {
+    public R getForward(@CurrentAccountId String accountId, @PathVariable("id") Long id) {
+        subscriptionService.requireOwned(accountId, id);
         return R.ok().put(subscriptionService.getForward(id));
     }
 
     @PostMapping("/save")
     @RequiresPermissions("wx:mqtt:save")
     @ApiOperation(value = "新增订阅")
-    public R save(@CurrentAppid String appid, @RequestBody Request req) {
-        // 订阅归属取当前工作公众号（cookie），不信任请求体里的 appid
-        req.appid = appid;
+    public R save(@CurrentAccountId String accountId, @RequestBody Request req) {
+        // 订阅归属取当前工作公众号（cookie），不信任请求体里的 appid/accountId
+        req.accountId = accountId;
         subscriptionService.create(req.toSubscription(), req.toForward());
         return R.ok();
     }
@@ -61,8 +63,9 @@ public class MqttSubscriptionManageController {
     @PutMapping("/update")
     @RequiresPermissions("wx:mqtt:update")
     @ApiOperation(value = "修改订阅")
-    public R update(@CurrentAppid String appid, @RequestBody Request req) {
-        req.appid = appid;
+    public R update(@CurrentAccountId String accountId, @RequestBody Request req) {
+        subscriptionService.requireOwned(accountId, req.id);
+        req.accountId = accountId;
         subscriptionService.update(req.toSubscription(), req.toForward());
         return R.ok();
     }
@@ -70,7 +73,8 @@ public class MqttSubscriptionManageController {
     @DeleteMapping("/delete")
     @RequiresPermissions("wx:mqtt:delete")
     @ApiOperation(value = "删除订阅")
-    public R delete(@RequestBody Long[] ids) {
+    public R delete(@CurrentAccountId String accountId, @RequestBody Long[] ids) {
+        for (Long id : ids) subscriptionService.requireOwned(accountId, id);
         for (Long id : ids) subscriptionService.delete(id);
         return R.ok();
     }
@@ -79,8 +83,8 @@ public class MqttSubscriptionManageController {
     @GetMapping("/searchFans")
     @RequiresPermissions("wx:mqtt:list")
     @ApiOperation(value = "搜索可作为转发目标的粉丝")
-    public R searchFans(@CurrentAppid String appid, @RequestParam(required = false) String keyword) {
-        return R.ok().put(subscriptionService.searchFans(appid, keyword));
+    public R searchFans(@CurrentAccountId String accountId, @RequestParam(required = false) String keyword) {
+        return R.ok().put(subscriptionService.searchFans(accountId, keyword));
     }
 
     /** 签发 SSE 一次性 ticket：EventSource 不支持自定义 header，见 §8 */
@@ -99,7 +103,8 @@ public class MqttSubscriptionManageController {
      */
     public static class Request {
         public Long id;
-        public String appid;
+        /** 由 controller 按 cookie 填，不读请求体 */
+        public String accountId;
         public String topic;
         public Integer qos;
         public String alias;
@@ -112,7 +117,7 @@ public class MqttSubscriptionManageController {
         MqttSubscription toSubscription() {
             MqttSubscription s = new MqttSubscription();
             s.setId(id);
-            s.setAppid(appid);
+            s.setAccountId(accountId);
             s.setTopic(topic);
             if (qos != null) s.setQos(qos);
             s.setAlias(alias);

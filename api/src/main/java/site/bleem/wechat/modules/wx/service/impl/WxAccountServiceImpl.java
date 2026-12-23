@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 
 @Service("wxAccountService")
@@ -40,6 +41,10 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
 
     @Autowired
     private WxMpService wxMpService;
+
+    /** appid ↔ account_id 一一对应且创建后不变，缓存在进程内；删除公众号时移除 */
+    private final Map<String, String> appidByAccountId = new ConcurrentHashMap<>();
+    private final Map<String, String> accountIdByAppid = new ConcurrentHashMap<>();
 
     @Autowired
     private WxRedisOps wxRedisOps;
@@ -120,6 +125,52 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     }
 
     @Override
+    public String appidOf(String accountId) {
+        if (!StringUtils.hasText(accountId)) return null;
+        String cached = appidByAccountId.get(accountId);
+        if (cached != null) return cached;
+        WxAccount account = getByAccountId(accountId);
+        if (account == null) return null;
+        remember(account);
+        return account.getAppid();
+    }
+
+    @Override
+    public String accountIdOf(String appid) {
+        if (!StringUtils.hasText(appid)) return null;
+        String cached = accountIdByAppid.get(appid);
+        if (cached != null) return cached;
+        WxAccount account = getByAppid(appid);
+        if (account == null) return null;
+        remember(account);
+        return account.getAccountId();
+    }
+
+    private void remember(WxAccount account) {
+        if (StringUtils.hasText(account.getAccountId()) && StringUtils.hasText(account.getAppid())) {
+            appidByAccountId.put(account.getAccountId(), account.getAppid());
+            accountIdByAppid.put(account.getAppid(), account.getAccountId());
+        }
+    }
+
+    private void forget(String accountId, String appid) {
+        if (accountId != null) appidByAccountId.remove(accountId);
+        if (appid != null) accountIdByAppid.remove(appid);
+    }
+
+    @Override
+    public boolean removeByAccountIds(Collection<String> accountIds) {
+        Assert.notEmpty(accountIds, "WxAccount不得为空");
+        List<WxAccount> accounts = this.listByIds(accountIds);
+        log.info("同步移除公众号配置");
+        for (WxAccount a : accounts) {
+            wxMpService.removeConfigStorage(a.getAppid());
+            forget(a.getAccountId(), a.getAppid());
+        }
+        return this.removeByIds(accountIds);
+    }
+
+    @Override
     public List<WxAccount> listByAppids(Collection<String> appids) {
         if (appids == null || appids.isEmpty()) return Collections.emptyList();
         return this.list(new QueryWrapper<WxAccount>().in("appid", appids));
@@ -131,11 +182,12 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
         // 更新wxMpService配置
         log.info("同步移除公众号配置");
         appids.forEach(wxMpService::removeConfigStorage);
+        appids.forEach(appid -> forget(accountIdByAppid.get(appid), appid));
         return this.remove(new QueryWrapper<WxAccount>().in("appid", appids));
     }
 
     @Override
-    public String regenerateNotifySecret(String appid) {
+    public String regenerateNotifySecret(String accountId) {
         byte[] bytes = new byte[NOTIFY_SECRET_BYTES];
         SECURE_RANDOM.nextBytes(bytes);
         StringBuilder secret = new StringBuilder(bytes.length * 2);
@@ -143,7 +195,7 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
             secret.append(String.format("%02x", b));
         }
         // 只改这一列，不走 saveOrUpdateWxAccount：推送密钥和微信运行时配置无关，不用重新注册账号
-        this.update(new UpdateWrapper<WxAccount>().eq("appid", appid).set("notify_secret", secret.toString()));
+        this.update(new UpdateWrapper<WxAccount>().eq("account_id", accountId).set("notify_secret", secret.toString()));
         return secret.toString();
     }
 
@@ -165,6 +217,7 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
      */
     private synchronized void addAccountToRuntime(WxAccount entity) {
         String appid = entity.getAppid();
+        remember(entity);
         WxMpDefaultConfigImpl config = buildWxMpConfigImpl(entity);
         wxMpService.addConfigStorage(appid, config);
     }

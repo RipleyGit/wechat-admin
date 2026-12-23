@@ -104,6 +104,13 @@ mvn compile -DskipTests
 - `wx_account` 主键是 `account_id`、`wx_user` 主键是 `user_id`（18 位 UUID 短码），
   `appid` / `openid` 只是唯一键。**按 appid / openid 查别用 `getById`**，
   用 `WxAccountService.getByAppid`、`WxUserService.getByOpenid` / `listByOpenids`
+- 业务表挂公众号/粉丝时带 `account_id` / `user_id`，**筛选、关联一律走这两列**；
+  `appid` / `openid` 同时写（调微信接口、看日志用）。微信推送进来只有 appid/openid，
+  在入口用 `WxAccountService.accountIdOf`、`WxUserService.ensureUserId` 换
+  （`wx_msg` 统一在 `WxMsgServiceImpl.addWxMsgSync` 补齐）。
+  例外：`wx_msg_read.user_id` 是运营，粉丝列叫 `fan_user_id`
+- 运营台 controller 用 `@CurrentAccountId` 取当前公众号（cookie `accountId`）；
+  只代理微信接口、没有本地表的（素材、菜单、标签）用 `@CurrentAppid`
 - `create_time` / `update_time` 用数据库默认值与 `ON UPDATE`，
   **项目里没有 `MetaObjectHandler`**，实体上别用 `@TableField(fill=...)`
 - JSON 列用 `longtext ... CHECK (json_valid(...))`，实体侧用 fastjson 的 `JSONArray`

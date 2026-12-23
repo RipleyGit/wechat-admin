@@ -21,7 +21,11 @@ public class WxMsgRead implements Serializable {
     @TableId
     private Long id;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     private String openid;
+    /** 粉丝 wx_user.user_id。userId 字段已被运营 sys_user.user_id 占用 */
+    private String fanUserId;
     /**
      * sys_user.user_id
      */

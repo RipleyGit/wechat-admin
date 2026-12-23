@@ -49,11 +49,15 @@ public class WxAccountManageController {
     /**
      * 信息
      */
-    @GetMapping("/info/{appid}")
+    @GetMapping("/info/{id}")
     @RequiresPermissions("wx:wxaccount:info")
     @ApiOperation(value = "详情")
-    public R info(@PathVariable("appid") String appid){
-		WxAccount wxAccount = wxAccountService.getByAppid(appid);
+    public R info(@PathVariable("id") String id){
+        // 路径参数是 accountId；旧调用方传 appid 也能查到
+		WxAccount wxAccount = wxAccountService.getByAccountId(id);
+        if (wxAccount == null) {
+            wxAccount = wxAccountService.getByAppid(id);
+        }
         return R.ok().put(wxAccount);
     }
 
@@ -75,8 +79,16 @@ public class WxAccountManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxaccount:delete")
     @ApiOperation(value = "删除")
-    public R delete(@RequestBody String[] appids){
-		wxAccountService.removeByAppids(Arrays.asList(appids));
+    public R delete(@RequestBody String[] ids){
+        // 请求体是 accountId 数组；旧调用方传 appid 数组也能删
+        java.util.Set<String> accountIds = new java.util.LinkedHashSet<>();
+        for (String id : ids) {
+            String accountId = wxAccountService.appidOf(id) != null ? id : wxAccountService.accountIdOf(id);
+            if (accountId != null) accountIds.add(accountId);
+        }
+        if (!accountIds.isEmpty()) {
+            wxAccountService.removeByAccountIds(accountIds);
+        }
 
         return R.ok();
     }

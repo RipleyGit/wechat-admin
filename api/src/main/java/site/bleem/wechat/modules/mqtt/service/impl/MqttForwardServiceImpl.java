@@ -102,31 +102,60 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             log.warn("[MQTT转发] 暂不支持的消息类型 {}，跳过", rule.getMsgType());
             return;
         }
-        List<String> openids = parseOpenids(rule.getTargetOpenids());
-        if (openids.isEmpty()) return;
+        // 业务按 target_user_ids；发送时按当前公众号查出粉丝，取微信要的 openid。
+        // 已不属于该公众号（或已删除）的 user_id 直接跳过
+        List<WxUser> fans = targetFans(sub, rule);
+        if (fans.isEmpty()) return;
 
         String content = buildContent(sub, payload);
         try {
             wxMpService.switchoverTo(sub.getAppid());
         } catch (Exception e) {
             log.error("[MQTT转发] 切换公众号失败 appid={}，放弃本次转发", sub.getAppid(), e);
-            for (String openid : openids) {
-                result.add(failed(openid, "切换公众号失败"));
+            for (WxUser fan : fans) {
+                result.add(failed(fan.getOpenid(), "切换公众号失败"));
             }
             return;
         }
 
-        for (String openid : openids) {
+        for (WxUser fan : fans) {
+            String openid = fan.getOpenid();
             try {
                 wxMpService.getKefuService().sendKefuMessage(
                         WxMpKefuMessage.TEXT().toUser(openid).content(content).build());
-                recordSent(sub.getAppid(), openid, content);
+                recordSent(fan, content);
                 result.add(success(openid));
             } catch (Exception e) {
                 logSendFailure(openid, sub, e);
                 result.add(failed(openid, briefReason(e)));
             }
         }
+    }
+
+    /**
+     * 转发目标：优先 target_user_ids；迁移前的旧规则只有 target_openids 时退回它。
+     * 都限定在订阅所属公众号下，保持配置时的顺序
+     */
+    private List<WxUser> targetFans(MqttSubscription sub, MqttForwardRule rule) {
+        List<String> userIds = parseOpenids(rule.getTargetUserIds());
+        boolean byUserId = !userIds.isEmpty();
+        List<String> refs = byUserId ? userIds : parseOpenids(rule.getTargetOpenids());
+        if (refs.isEmpty()) return Collections.emptyList();
+        Map<String, WxUser> byRef = new HashMap<>();
+        for (WxUser u : wxUserMapper.selectList(new QueryWrapper<WxUser>()
+                .eq("account_id", sub.getAccountId()).in(byUserId ? "user_id" : "openid", refs))) {
+            byRef.put(byUserId ? u.getUserId() : u.getOpenid(), u);
+        }
+        List<WxUser> fans = new ArrayList<>(refs.size());
+        for (String ref : refs) {
+            WxUser fan = byRef.get(ref);
+            if (fan == null) {
+                log.warn("[MQTT转发] 转发目标不在该公众号下，跳过 ref={} subscription={}", ref, sub.getId());
+            } else {
+                fans.add(fan);
+            }
+        }
+        return fans;
     }
 
     private static MqttForwardStatus success(String openid) {
@@ -198,14 +227,16 @@ public class MqttForwardServiceImpl implements MqttForwardService {
      * <p>
      * 显式带上 appid，不依赖 WxMpConfigStorageHolder——那是线程本地变量。
      */
-    private void recordSent(String appid, String openid, String content) {
+    private void recordSent(WxUser fan, String content) {
         try {
-            WxMsg msg = WxMsg.buildOutMsg(WxConsts.KefuMsgType.TEXT, openid,
+            WxMsg msg = WxMsg.buildOutMsg(WxConsts.KefuMsgType.TEXT, fan.getOpenid(),
                     new JSONObject().fluentPut("content", content));
-            msg.setAppid(appid);
+            msg.setAppid(fan.getAppid());
+            msg.setAccountId(fan.getAccountId());
+            msg.setUserId(fan.getUserId());
             wxMsgService.addWxMsg(msg);
         } catch (Exception e) {
-            log.warn("[MQTT转发] 消息已发出但记录失败 openid={} appid={}", openid, appid, e);
+            log.warn("[MQTT转发] 消息已发出但记录失败 userId={} appid={}", fan.getUserId(), fan.getAppid(), e);
         }
     }
 
@@ -251,7 +282,7 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             }
             return result;
         } catch (Exception e) {
-            log.error("[MQTT转发] target_openids 解析失败: {}", json, e);
+            log.error("[MQTT转发] 转发目标解析失败: {}", json, e);
             return Collections.emptyList();
         }
     }

@@ -22,7 +22,11 @@ public class WxMsgSession implements Serializable {
     @TableId
     private Long id;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     private String openid;
+    /** 粉丝 wx_user.user_id。业务查询按它关联，openid 只用于调微信接口 */
+    private String userId;
     /**
      * 最后一次粉丝主动交互时间，含 event，48h 窗口依据
      */

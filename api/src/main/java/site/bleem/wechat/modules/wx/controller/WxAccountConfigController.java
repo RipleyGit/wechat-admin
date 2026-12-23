@@ -60,7 +60,7 @@ public class WxAccountConfigController extends AbstractController {
         if (account == null) {
             throw new RRException("公众号不存在", 404);
         }
-        wxAccountAccessService.assertAccessible(getUserId(), account.getAppid());
+        wxAccountAccessService.assertAccessible(getUserId(), account.getAccountId());
         return account;
     }
 
@@ -76,7 +76,7 @@ public class WxAccountConfigController extends AbstractController {
             account = new WxAccount();
             account.setAppid(appid);
         } else {
-            wxAccountAccessService.assertAccessible(getUserId(), appid);
+            wxAccountAccessService.assertAccessible(getUserId(), account.getAccountId());
         }
 
         account.setName(form.getName().trim());
@@ -113,7 +113,7 @@ public class WxAccountConfigController extends AbstractController {
         }
 
         wxAccountService.saveOrUpdateWxAccount(account);
-        grantCreatorAccess(appid);
+        grantCreatorAccess(account);
         redisTemplate.convertAndSend(EventMessageListenerContainerConfig.WX_ACCOUNT_UPDATE, appid);
         return R.ok().put(WxAccountConfigView.from(account));
     }
@@ -139,7 +139,7 @@ public class WxAccountConfigController extends AbstractController {
     public R regenerateNotifySecret(@PathVariable String accountId) {
         WxAccount account = requireAccount(accountId);
         return R.ok().put(Collections.singletonMap("notifySecret",
-            wxAccountService.regenerateNotifySecret(account.getAppid())));
+            wxAccountService.regenerateNotifySecret(account.getAccountId())));
     }
 
     /**
@@ -191,19 +191,20 @@ public class WxAccountConfigController extends AbstractController {
         }
     }
 
-    private void grantCreatorAccess(String appid) {
+    private void grantCreatorAccess(WxAccount account) {
         if (getUserId() == Constant.SUPER_ADMIN) {
             return;
         }
         Long count = accessMapper.selectCount(new QueryWrapper<SysUserWxAccount>()
             .eq("user_id", getUserId())
-            .eq("appid", appid));
+            .eq("account_id", account.getAccountId()));
         if (count != null && count > 0) {
             return;
         }
         SysUserWxAccount access = new SysUserWxAccount();
         access.setUserId(getUserId());
-        access.setAppid(appid);
+        access.setAppid(account.getAppid());
+        access.setAccountId(account.getAccountId());
         access.setCreateTime(new Date());
         accessMapper.insert(access);
     }

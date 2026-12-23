@@ -26,7 +26,7 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
      * @param offset 偏移
      * @param limit  条数
      */
-    List<WxMsgSessionView> selectSessionViews(@Param("appid") String appid,
+    List<WxMsgSessionView> selectSessionViews(@Param("accountId") String accountId,
                                              @Param("userId") Long userId,
                                              @Param("keyword") String keyword,
                                              @Param("offset") int offset,
@@ -35,12 +35,12 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
     /**
      * 会话总数，分页用
      */
-    long countSessions(@Param("appid") String appid, @Param("keyword") String keyword);
+    long countSessions(@Param("accountId") String accountId, @Param("keyword") String keyword);
 
     /**
      * 有未读消息的会话数，全局红点用
      */
-    int countUnreadSessions(@Param("appid") String appid, @Param("userId") Long userId);
+    int countUnreadSessions(@Param("accountId") String accountId, @Param("userId") Long userId);
 
     /**
      * 更新最后一条可展示消息（摘要、时间、hasRealMsg）
@@ -49,7 +49,9 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
      * 只在传入时间不早于已存值时才覆盖摘要。
      */
     int upsertLastMsg(@Param("appid") String appid,
+                      @Param("accountId") String accountId,
                       @Param("openid") String openid,
+                      @Param("userId") String userId,
                       @Param("msgTime") Date msgTime,
                       @Param("summary") String summary);
 
@@ -57,6 +59,8 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
      * 更新最后一次入站交互时间（含 event，48h 窗口依据）
      */
     int upsertLastInTime(@Param("appid") String appid,
+                         @Param("accountId") String accountId,
                          @Param("openid") String openid,
+                         @Param("userId") String userId,
                          @Param("inTime") Date inTime);
 }

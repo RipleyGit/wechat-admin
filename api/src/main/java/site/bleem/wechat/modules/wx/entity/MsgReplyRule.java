@@ -32,6 +32,8 @@ public class MsgReplyRule implements Serializable {
     @TableId(type = IdType.AUTO)
     private Long ruleId;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     @NotEmpty(message = "规则名称不得为空")
     private String ruleName;
     @NotEmpty(message = "匹配关键词不得为空")

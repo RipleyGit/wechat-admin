@@ -62,7 +62,7 @@ public class ChannelInfoController {
         // 模板正文一起带出来，扫码的人能直接看到 {{keyword1.DATA}} 和映射的对应关系
         if (StringUtils.hasText(channel.getTemplateId())) {
             MsgTemplate template = msgTemplateService.getOne(new QueryWrapper<MsgTemplate>()
-                .eq("appid", channel.getAppid())
+                .eq("account_id", channel.getAccountId())
                 .eq("template_id", channel.getTemplateId())
                 .last("LIMIT 1"), false);
             if (template != null) {

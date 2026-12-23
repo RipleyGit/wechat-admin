@@ -35,19 +35,22 @@ public interface MqttSubscriptionService extends IService<MqttSubscription> {
     /** 某订阅当前的转发配置，没配返回 null */
     ForwardConfig getForward(Long subscriptionId);
 
+    /** 订阅属于该公众号，否则报「订阅不存在」 */
+    MqttSubscription requireOwned(String accountId, Long id);
+
     /**
-     * 可选为转发目标的粉丝：按昵称/手机号/openid 搜索，最多 50 条。
+     * 可选为转发目标的粉丝：按昵称/手机号/userId/openid 搜索，最多 50 条。
      * 不要求已关联小程序——转发目标是任意粉丝。
      */
-    List<Map<String, Object>> searchFans(String appid, String keyword);
+    List<Map<String, Object>> searchFans(String accountId, String keyword);
 
     /** 转发配置的传输对象，避免直接把 MqttForwardRule 的 json 字符串字段暴露给前端拼装 */
     class ForwardConfig {
         public boolean enabled;
         public String msgType;
-        /** 存库口径：转发目标的 openid 列表 */
-        public List<String> targetOpenids;
-        /** 对外口径：转发目标的 user_id 列表（getForward 回填，save 时优先用它换 openid） */
+        /** 转发目标的 user_id 列表 */
         public List<String> targetUserIds;
+        /** 旧口径：转发目标的 openid 列表。getForward 照旧回填；保存时 targetUserIds 为空才用 */
+        public List<String> targetOpenids;
     }
 }

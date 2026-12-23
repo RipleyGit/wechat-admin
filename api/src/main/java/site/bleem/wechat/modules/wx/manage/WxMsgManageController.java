@@ -1,6 +1,7 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
+import site.bleem.wechat.modules.wx.entity.WxUser;
 import me.chanjar.weixin.common.api.WxConsts;
 import me.chanjar.weixin.mp.api.WxMpService;
 import site.bleem.wechat.common.exception.RRException;
@@ -60,8 +61,8 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params){
-        params.put("appid",appid);
+    public R list(@CurrentAccountId String accountId,@RequestParam Map<String, Object> params){
+        params.put("accountId",accountId);
         PageUtils page = wxMsgService.queryPage(params);
 
         return R.ok().put(page);
@@ -74,10 +75,10 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/info/{id}")
     @RequiresPermissions("wx:wxmsg:info")
     @ApiOperation(value = "详情")
-    public R info(@CurrentAppid String appid,@PathVariable("id") Long id){
+    public R info(@CurrentAccountId String accountId,@PathVariable("id") Long id){
 		WxMsg wxMsg = wxMsgService.getById(id);
 
-        return R.ok().put(wxMsg);
+        return R.ok().put(wxMsg != null && accountId.equals(wxMsg.getAccountId()) ? wxMsg : null);
     }
 
     /**
@@ -86,11 +87,12 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/reply")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "回复")
-    public R reply(@CurrentAppid String appid,@RequestBody WxMsgReplyForm form){
+    public R reply(@CurrentAccountId String accountId,@RequestBody WxMsgReplyForm form){
+        WxUser fan = wxUserService.requireFan(accountId, form.getUserId(), form.getOpenid());
         // 原来漏了这行：WxMpConfigStorageHolder 是 ThreadLocal，Tomcat 复用线程，
         // 不切换就会用上一个请求残留的公众号配置发消息
-        wxMpService.switchoverTo(appid);
-        msgReplyService.reply(form.getOpenid(),form.getReplyType(),form.getReplyContent());
+        wxMpService.switchoverTo(fan.getAppid());
+        msgReplyService.reply(fan.getOpenid(),form.getReplyType(),form.getReplyContent());
         return R.ok();
     }
 
@@ -100,14 +102,14 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/sessions")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "私信会话列表")
-    public R sessions(@CurrentAppid String appid,
+    public R sessions(@CurrentAccountId String accountId,
                      @RequestParam(required = false) String keyword,
                      @RequestParam(defaultValue = "1") int page) {
         Long userId = getUserId();
         int limit = PageSizeConstant.PAGE_SIZE_MEDIUM;
         int offset = Math.max(page - 1, 0) * limit;
-        List<WxMsgSessionView> list = wxMsgSessionService.listSessions(appid, userId, keyword, offset, limit);
-        long total = wxMsgSessionService.countSessions(appid, keyword);
+        List<WxMsgSessionView> list = wxMsgSessionService.listSessions(accountId, userId, keyword, offset, limit);
+        long total = wxMsgSessionService.countSessions(accountId, keyword);
         Map<String, Object> data = new HashMap<>();
         data.put("list", list);
         data.put("total", total);
@@ -121,20 +123,20 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/timeline")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "私信消息时间线")
-    public R timeline(@CurrentAppid String appid,
+    public R timeline(@CurrentAccountId String accountId,
                      @RequestParam(required = false) String userId,
                      @RequestParam(required = false) String openid,
                      @RequestParam(required = false) Long beforeId) {
-        openid = wxUserService.resolveOpenid(appid, userId, openid);
+        WxUser fan = wxUserService.requireFan(accountId, userId, openid);
         int limit = PageSizeConstant.PAGE_SIZE_MEDIUM;
-        List<WxMsg> list = wxMsgService.listTimeline(appid, openid, beforeId, limit);
+        List<WxMsg> list = wxMsgService.listTimeline(accountId, fan.getUserId(), beforeId, limit);
         // 查询是按 id 倒序取的，翻页游标要在这一页的最老一条上
         Long nextCursor = list.size() < limit ? null : list.get(list.size() - 1).getId();
         Collections.reverse(list);
         Map<String, Object> data = new HashMap<>();
         data.put("list", list);
         data.put("nextCursor", nextCursor);
-        data.put("remainingWindowMillis", fanMessageService.remainingWindowMillis(appid, openid));
+        data.put("remainingWindowMillis", fanMessageService.remainingWindowMillis(accountId, fan.getUserId()));
         return R.ok().put(data);
     }
 
@@ -144,10 +146,10 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/read")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "标记私信已读")
-    public R read(@CurrentAppid String appid, @RequestBody WxMsgReadForm form) {
+    public R read(@CurrentAccountId String accountId, @RequestBody WxMsgReadForm form) {
         form.validate();
-        String openid = wxUserService.resolveOpenid(appid, form.getUserId(), form.getOpenid());
-        wxMsgSessionService.markRead(appid, openid, getUserId(), form.getLastReadMsgId());
+        WxUser fan = wxUserService.requireFan(accountId, form.getUserId(), form.getOpenid());
+        wxMsgSessionService.markRead(fan, getUserId(), form.getLastReadMsgId());
         return R.ok();
     }
 
@@ -157,9 +159,9 @@ public class WxMsgManageController extends AbstractController {
     @GetMapping("/unread-count")
     @RequiresPermissions("wx:wxmsg:list")
     @ApiOperation(value = "未读私信会话数")
-    public R unreadCount(@CurrentAppid String appid) {
+    public R unreadCount(@CurrentAccountId String accountId) {
         return R.ok().put(Collections.singletonMap("count",
-            wxMsgSessionService.countUnreadSessions(appid, getUserId())));
+            wxMsgSessionService.countUnreadSessions(accountId, getUserId())));
     }
 
     /**
@@ -170,17 +172,17 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/send")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "发送私信")
-    public R send(@CurrentAppid String appid,
+    public R send(@CurrentAccountId String accountId,
                   @RequestParam(required = false) String userId,
                   @RequestParam(required = false) String openid,
                   @RequestParam(defaultValue = "text") String msgType,
                   @RequestParam(required = false) String content,
                   @RequestParam(required = false) MultipartFile file) {
-        openid = wxUserService.resolveOpenid(appid, userId, openid);
+        WxUser fan = wxUserService.requireFan(accountId, userId, openid);
         if (WxConsts.KefuMsgType.IMAGE.equals(msgType)) {
-            fanMessageService.sendImage(appid, openid, file);
+            fanMessageService.sendImage(fan, file);
         } else if (WxConsts.KefuMsgType.TEXT.equals(msgType)) {
-            fanMessageService.sendText(appid, openid, content);
+            fanMessageService.sendText(fan, content);
         } else {
             throw new RRException("不支持的消息类型：" + msgType);
         }
@@ -196,7 +198,7 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/reach")
     @RequiresPermissions("wx:wxmsg:save")
     @ApiOperation(value = "窗口外触达（未启用）")
-    public R reach(@CurrentAppid String appid,
+    public R reach(@CurrentAccountId String accountId,
                    @RequestParam(required = false) String userId,
                    @RequestParam(required = false) String openid) {
         return R.error("窗口外触达尚未启用");
@@ -208,8 +210,10 @@ public class WxMsgManageController extends AbstractController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxmsg:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CurrentAppid String appid,@RequestBody Long[] ids){
-		wxMsgService.removeByIds(Arrays.asList(ids));
+    public R delete(@CurrentAccountId String accountId,@RequestBody Long[] ids){
+        // 只删当前公众号的消息，别的公众号的 id 混进来不生效
+		wxMsgService.remove(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WxMsg>()
+                .eq("account_id", accountId).in("id", Arrays.asList(ids)));
 
         return R.ok();
     }

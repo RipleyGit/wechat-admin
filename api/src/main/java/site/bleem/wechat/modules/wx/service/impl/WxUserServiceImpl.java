@@ -10,6 +10,7 @@ import site.bleem.wechat.config.TaskExcutor;
 import site.bleem.wechat.modules.wx.dao.WxUserMapper;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.form.WxUserEditForm;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
@@ -47,18 +48,20 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
 	private WxMpService wxMpService;
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
+    @Autowired
+    private WxAccountService wxAccountService;
 
     @Override
     public IPage<WxUser> queryPage(Map<String, Object> params) {
-        String openid = (String) params.get("openid");
+        String userId = (String) params.get("userId");
         String nickname = (String) params.get("nickname");
-		String appid = (String) params.get("appid");
+		String accountId = (String) params.get("accountId");
 		String city = (String) params.get("city");
 		String tagId = (String) params.get("tagid");
 		String qrSceneStr = (String) params.get("qrSceneStr");
 		QueryWrapper<WxUser> wrapper = new QueryWrapper<WxUser>()
-				.eq(StringUtils.hasText(appid), "appid", appid)
-                .eq(StringUtils.hasText(openid), "openid", openid)
+				.eq(StringUtils.hasText(accountId), "account_id", accountId)
+                .eq(StringUtils.hasText(userId), "user_id", userId)
                 .like(StringUtils.hasText(nickname), "nickname", nickname)
 				.eq(StringUtils.hasText(city), "city", city)
 				.eq(StringUtils.hasText(qrSceneStr), "qrSceneStr", qrSceneStr);
@@ -127,6 +130,10 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
      */
     @Override
     public void updateOrInsert(WxUser user) {
+        // 业务按 account_id 筛粉丝，入库时同步填上
+        if (!StringUtils.hasText(user.getAccountId())) {
+            user.setAccountId(wxAccountService.accountIdOf(user.getAppid()));
+        }
         boolean exists = this.count(new QueryWrapper<WxUser>().eq("openid", user.getOpenid())) > 0;
         if (!exists) {
             user.ensureUserId();
@@ -135,6 +142,7 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
         }
         UpdateWrapper<WxUser> update = new UpdateWrapper<WxUser>().eq("openid", user.getOpenid());
         if (StringUtils.hasText(user.getAppid())) update.set("appid", user.getAppid());
+        if (StringUtils.hasText(user.getAccountId())) update.set("account_id", user.getAccountId());
         if (StringUtils.hasText(user.getNickname())) update.set("nickname", user.getNickname());
         if (user.getSex() != null) update.set("sex", user.getSex());
         if (StringUtils.hasText(user.getCity())) update.set("city", user.getCity());
@@ -160,13 +168,14 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
      * 微信报错直接往上抛，RRExceptionHandler 会把 errmsg 原样返回给前端。
      */
     @Override
-    public void updateRemark(String openid, String remark, String appid) throws WxErrorException {
+    public void updateRemark(WxUser fan, String remark) throws WxErrorException {
         String value = remark == null ? "" : remark.trim();
-        wxMpService.switchoverTo(appid);
-        wxMpService.getUserService().userUpdateRemark(openid, value);
-        logger.info("设置粉丝备注，openid={}，remark={}", openid, value);
+        // 微信接口只认 appid + openid
+        wxMpService.switchoverTo(fan.getAppid());
+        wxMpService.getUserService().userUpdateRemark(fan.getOpenid(), value);
+        logger.info("设置粉丝备注，userId={}，remark={}", fan.getUserId(), value);
         // 不走 saveOrUpdate/updateOrInsert：那两条路都会跳过空串，清空备注就写不下去了
-        this.update(new UpdateWrapper<WxUser>().eq("openid", openid).set("remark", value));
+        this.update(new UpdateWrapper<WxUser>().eq("user_id", fan.getUserId()).set("remark", value));
     }
 
     /**
@@ -180,17 +189,16 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
      * 的「空值跳过」。正因为同步会跳空，运营填的这些值才不会被微信的空串冲掉。
      */
     @Override
-    public void updateEditable(WxUserEditForm form, String appid) throws WxErrorException {
-        Assert.hasText(form.getOpenid(), "openid不得为空");
+    public void updateEditable(WxUser fan, WxUserEditForm form) throws WxErrorException {
+        Assert.notNull(fan, "粉丝不存在");
         // 备注只在真变化时才调微信：改城市/手机号不该被一次微信抖动连带失败
         String remark = form.getRemark() == null ? "" : form.getRemark().trim();
-        WxUser current = this.getByOpenid(form.getOpenid());
-        String currentRemark = current == null || current.getRemark() == null ? "" : current.getRemark();
+        String currentRemark = fan.getRemark() == null ? "" : fan.getRemark();
         if (!currentRemark.equals(remark)) {
-            this.updateRemark(form.getOpenid(), remark, appid);
+            this.updateRemark(fan, remark);
         }
 
-        this.update(new UpdateWrapper<WxUser>().eq("openid", form.getOpenid())
+        this.update(new UpdateWrapper<WxUser>().eq("user_id", fan.getUserId())
                 .set("nickname", form.getNickname())
                 .set("sex", form.getSex())
                 .set("city", form.getCity())
@@ -206,7 +214,7 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     }
 
     @Override
-    public List<WxUser> listByUserIds(List<String> userIds) {
+    public List<WxUser> listByUserIds(Collection<String> userIds) {
         if (userIds == null || userIds.isEmpty()) return Collections.emptyList();
         return this.listByIds(userIds);
     }
@@ -224,40 +232,76 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     }
 
     @Override
-    public boolean removeByOpenids(Collection<String> openids) {
-        if (openids == null || openids.isEmpty()) return false;
-        return this.remove(new QueryWrapper<WxUser>().in("openid", openids));
+    public boolean removeByUserIds(String accountId, Collection<String> userIds) {
+        if (userIds == null || userIds.isEmpty()) return false;
+        return this.remove(new QueryWrapper<WxUser>().eq("account_id", accountId).in("user_id", userIds));
     }
 
     @Override
-    public String resolveOpenid(String appid, String userId, String openid) {
+    public WxUser requireFan(String accountId, String userId, String openid) {
+        if (!StringUtils.hasText(accountId)) {
+            throw new RRException("请先选择公众号");
+        }
+        WxUser fan;
+        String ref;
         if (StringUtils.hasText(userId)) {
-            WxUser fan = this.getById(userId);
-            if (fan == null || !StringUtils.hasText(appid) || !appid.equals(fan.getAppid())) {
-                throw new RRException("粉丝不存在：" + userId);
-            }
-            return fan.getOpenid();
+            fan = this.getByUserId(userId);
+            ref = userId;
+        } else if (StringUtils.hasText(openid)) {
+            fan = this.getByOpenid(openid);
+            ref = openid;
+        } else {
+            throw new RRException("userId 不能为空");
         }
-        if (StringUtils.hasText(openid)) {
-            return openid;
+        if (fan == null || !accountId.equals(fan.getAccountId())) {
+            throw new RRException("粉丝不存在：" + ref);
         }
-        throw new RRException("userId 不能为空");
+        return fan;
     }
 
     @Override
-    public List<String> resolveOpenids(String appid, Collection<String> userIds, Collection<String> openids) {
-        if (userIds == null || userIds.isEmpty()) {
-            return openids == null ? Collections.emptyList() : new java.util.ArrayList<>(openids);
+    public List<WxUser> requireFans(String accountId, Collection<String> userIds, Collection<String> openids) {
+        if (!StringUtils.hasText(accountId)) {
+            throw new RRException("请先选择公众号");
         }
-        Map<String, String> byUserId = new java.util.HashMap<>();
-        for (WxUser fan : this.list(new QueryWrapper<WxUser>().eq("appid", appid).in("user_id", userIds))) {
-            byUserId.put(fan.getUserId(), fan.getOpenid());
+        boolean byUserId = userIds != null && !userIds.isEmpty();
+        Collection<String> refs = byUserId ? userIds : openids;
+        if (refs == null || refs.isEmpty()) {
+            return Collections.emptyList();
         }
-        List<String> missing = userIds.stream().filter(u -> !byUserId.containsKey(u)).collect(Collectors.toList());
+        String column = byUserId ? "user_id" : "openid";
+        Map<String, WxUser> byRef = new java.util.HashMap<>();
+        for (WxUser fan : this.list(new QueryWrapper<WxUser>().eq("account_id", accountId).in(column, refs))) {
+            byRef.put(byUserId ? fan.getUserId() : fan.getOpenid(), fan);
+        }
+        List<String> missing = refs.stream().filter(r -> !byRef.containsKey(r)).collect(Collectors.toList());
         if (!missing.isEmpty()) {
             throw new RRException("以下粉丝不存在：" + String.join(", ", missing));
         }
-        return userIds.stream().map(byUserId::get).distinct().collect(Collectors.toList());
+        return refs.stream().distinct().map(byRef::get).collect(Collectors.toList());
+    }
+
+    @Override
+    public String ensureUserId(String appid, String openid) {
+        if (!StringUtils.hasText(openid)) return null;
+        WxUser fan = this.getByOpenid(openid);
+        if (fan == null && StringUtils.hasText(appid)) {
+            // 本地还没这个粉丝（比如同步前就发来了消息）：从微信拉资料入库，拿到 user_id
+            fan = this.refreshUserInfo(openid, appid);
+            if (fan != null && !StringUtils.hasText(fan.getUserId())) {
+                fan = this.getByOpenid(openid);
+            }
+        }
+        return fan == null ? null : fan.getUserId();
+    }
+
+    @Override
+    public Map<String, String> userIdsByOpenids(Collection<String> openids) {
+        Map<String, String> result = new java.util.HashMap<>();
+        for (WxUser fan : this.listByOpenids(openids)) {
+            result.put(fan.getOpenid(), fan.getUserId());
+        }
+        return result;
     }
 
     @Override

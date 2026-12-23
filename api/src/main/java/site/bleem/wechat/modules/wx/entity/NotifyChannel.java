@@ -31,6 +31,8 @@ public class NotifyChannel implements Serializable {
     @TableId
     private Long id;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     /**
      * 通道标识，网关地址用它，在公众号内唯一
      */
@@ -55,6 +57,11 @@ public class NotifyChannel implements Serializable {
      * tag 时是标签名，openid 时是逗号分隔的 openid
      */
     private String recipientValue;
+    /**
+     * recipient_type=openid 时的收件粉丝 wx_user.user_id，逗号分隔，与 recipientValue 同步写。
+     * 业务按它解析收件人
+     */
+    private String recipientUserIds;
     /**
      * render 用 contentTemplate 渲染 / passthrough 直接用调用方传的 content
      */

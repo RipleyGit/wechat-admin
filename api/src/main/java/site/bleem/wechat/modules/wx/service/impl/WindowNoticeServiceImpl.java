@@ -62,6 +62,21 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
     private final MsgReplyService msgReplyService;
     private final WxMpService wxMpService;
     private final StringRedisTemplate redisTemplate;
+    private final site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+    private final site.bleem.wechat.modules.wx.service.WxUserService wxUserService;
+
+    /*
+     * 入口和 Redis 状态键按 appid/openid：触发源是微信推送，键本身 48 小时内过期，
+     * 改格式会让已排队的提醒任务对不上。读库（会话、已发条数、规则）按 account_id/user_id。
+     */
+    private WxMsgSession sessionOf(String appid, String openid) {
+        return wxMsgSessionService.getSession(wxAccountService.accountIdOf(appid),
+                wxUserService.ensureUserId(appid, openid));
+    }
+
+    private List<MsgReplyRule> rulesOf(String appid, String triggerType) {
+        return msgReplyRuleService.listByTrigger(wxAccountService.accountIdOf(appid), triggerType);
+    }
 
     /** 多条规则依次发送的间隔，和自动回复共用同一个配置 */
     @Value("${wx.mp.autoReplyInterval:1000}")
@@ -80,7 +95,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
             return;
         }
         try {
-            WxMsgSession session = wxMsgSessionService.getSession(appid, openid);
+            WxMsgSession session = sessionOf(appid, openid);
             Date lastInTime = session == null ? null : session.getLastInTime();
             if (windowWasClosed(lastInTime, time)) {
                 sendByTrigger(appid, openid, MsgReplyRule.TRIGGER_WINDOW_OPEN,
@@ -112,7 +127,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
     /** 每条入站消息都刷新提醒任务：覆盖 score，本轮只保留一个任务 */
     private void scheduleReminder(String appid, String openid, long now) {
         String member = appid + "|" + openid;
-        List<MsgReplyRule> rules = msgReplyRuleService.listByTrigger(appid, MsgReplyRule.TRIGGER_WINDOW_CLOSING);
+        List<MsgReplyRule> rules = rulesOf(appid, MsgReplyRule.TRIGGER_WINDOW_CLOSING);
         if (rules.isEmpty()) {
             redisTemplate.opsForZSet().remove(TASK_KEY, member);
             return;
@@ -152,7 +167,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
         }
         String appid = member.substring(0, sep);
         String openid = member.substring(sep + 1);
-        WxMsgSession session = wxMsgSessionService.getSession(appid, openid);
+        WxMsgSession session = sessionOf(appid, openid);
         if (session == null || session.getLastInTime() == null) {
             return;
         }
@@ -161,7 +176,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
         if (remaining <= 0) {
             return; // 窗口已关闭，再发只会拿到 45015
         }
-        List<MsgReplyRule> rules = msgReplyRuleService.listByTrigger(appid, MsgReplyRule.TRIGGER_WINDOW_CLOSING);
+        List<MsgReplyRule> rules = rulesOf(appid, MsgReplyRule.TRIGGER_WINDOW_CLOSING);
         if (rules.isEmpty()) {
             return;
         }
@@ -174,7 +189,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
         int n = intOr(config.getThresholdCount(), 4);
         int remindHours = intOr(config.getRemindBeforeHours(), 6);
         int recheckMinutes = intOr(config.getRecheckMinutes(), 10);
-        long sent = countSentSince(appid, openid, lastInTime);
+        long sent = countSentSince(session, lastInTime);
 
         boolean byCount = sent >= n - 1;
         boolean byTime = remaining <= remindHours * HOUR_MILLIS;
@@ -204,10 +219,10 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
     }
 
     /** 本轮窗口内已发出的客服消息条数。转多客服是系统记录，不占额度，要排除 */
-    private long countSentSince(String appid, String openid, long since) {
+    private long countSentSince(WxMsgSession session, long since) {
         return wxMsgService.count(new QueryWrapper<WxMsg>()
-                .eq("appid", appid)
-                .eq("openid", openid)
+                .eq("account_id", session.getAccountId())
+                .eq("user_id", session.getUserId())
                 .eq("in_out", WxMsg.WxMsgInOut.OUT)
                 .ne("msg_type", WxConsts.KefuMsgType.TRANSFER_CUSTOMER_SERVICE)
                 .ge("create_time", new Date(since)));
@@ -220,7 +235,7 @@ public class WindowNoticeServiceImpl implements WindowNoticeService {
      * @return 是否真的发送了
      */
     private boolean sendByTrigger(String appid, String openid, String triggerType, String dedupeKey) {
-        List<MsgReplyRule> rules = msgReplyRuleService.listByTrigger(appid, triggerType);
+        List<MsgReplyRule> rules = rulesOf(appid, triggerType);
         if (rules.isEmpty()) {
             return false;
         }

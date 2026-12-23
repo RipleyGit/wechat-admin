@@ -26,14 +26,17 @@ import org.springframework.util.StringUtils;
 public class WxQrCodeServiceImpl extends ServiceImpl<WxQrCodeMapper, WxQrCode> implements WxQrCodeService {
     private final WxMpService wxService;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
         String sceneStr = (String) params.get("sceneStr");
-        String appid = (String) params.get("appid");
+        String accountId = (String) params.get("accountId");
         IPage<WxQrCode> page = this.page(
             new Query<WxQrCode>().getPage(params),
             new QueryWrapper<WxQrCode>()
-                    .eq(StringUtils.hasText(appid), "appid", appid)
+                    .eq(StringUtils.hasText(accountId), "account_id", accountId)
                     .like(StringUtils.hasText(sceneStr), "scene_str", sceneStr)
         );
 
@@ -44,12 +47,15 @@ public class WxQrCodeServiceImpl extends ServiceImpl<WxQrCodeMapper, WxQrCode> i
      * 创建公众号带参二维码
      *
      *
-     * @param appid
+     * @param accountId 公众号 account_id
      * @param form
      * @return
      */
     @Override
-    public WxMpQrCodeTicket createQrCode(String appid, WxQrCodeForm form) throws WxErrorException {
+    public WxMpQrCodeTicket createQrCode(String accountId, WxQrCodeForm form) throws WxErrorException {
+        // 生成二维码调微信接口，只认 appid
+        String appid = wxAccountService.appidOf(accountId);
+        wxService.switchoverTo(appid);
         WxMpQrCodeTicket ticket;
         if (form.getIsTemp()) {//创建临时二维码
             ticket = wxService.getQrcodeService().qrCodeCreateTmpTicket(form.getSceneStr(), form.getExpireSeconds());
@@ -57,6 +63,7 @@ public class WxQrCodeServiceImpl extends ServiceImpl<WxQrCodeMapper, WxQrCode> i
             ticket = wxService.getQrcodeService().qrCodeCreateLastTicket(form.getSceneStr());
         }
         WxQrCode wxQrCode = new WxQrCode(form,appid);
+        wxQrCode.setAccountId(accountId);
         wxQrCode.setTicket(ticket.getTicket());
         wxQrCode.setUrl(ticket.getUrl());
         if (form.getIsTemp()) {

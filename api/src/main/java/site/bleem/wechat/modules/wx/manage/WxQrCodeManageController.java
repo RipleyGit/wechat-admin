@@ -1,6 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
 import site.bleem.wechat.modules.wx.form.WxQrCodeForm;
 import site.bleem.wechat.modules.wx.service.WxQrCodeService;
 import site.bleem.wechat.common.utils.PageUtils;
@@ -41,9 +41,8 @@ public class WxQrCodeManageController {
     @PostMapping("/createTicket")
     @RequiresPermissions("wx:wxqrcode:save")
     @ApiOperation(value = "创建带参二维码ticket",notes = "ticket可以换取二维码图片")
-    public R createTicket(@CurrentAppid String appid,@RequestBody WxQrCodeForm form) throws WxErrorException {
-        wxMpService.switchoverTo(appid);
-        WxMpQrCodeTicket ticket = wxQrCodeService.createQrCode(appid,form);
+    public R createTicket(@CurrentAccountId String accountId,@RequestBody WxQrCodeForm form) throws WxErrorException {
+        WxMpQrCodeTicket ticket = wxQrCodeService.createQrCode(accountId,form);
         return R.ok().put(ticket);
     }
 
@@ -53,8 +52,9 @@ public class WxQrCodeManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxqrcode:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
-        params.put("appid",appid);
+    public R list(@CurrentAccountId String accountId,@RequestParam Map<String, Object> params) {
+        params.remove("appid");
+        params.put("accountId",accountId);
         PageUtils page = wxQrCodeService.queryPage(params);
 
         return R.ok().put(page);
@@ -67,10 +67,10 @@ public class WxQrCodeManageController {
     @GetMapping("/info/{id}")
     @RequiresPermissions("wx:wxqrcode:info")
     @ApiOperation(value = "详情")
-    public R info(@CurrentAppid String appid,@PathVariable("id") Long id) {
+    public R info(@CurrentAccountId String accountId,@PathVariable("id") Long id) {
         WxQrCode wxQrCode = wxQrCodeService.getById(id);
 
-        return R.ok().put(wxQrCode);
+        return R.ok().put(wxQrCode != null && accountId.equals(wxQrCode.getAccountId()) ? wxQrCode : null);
     }
 
     /**
@@ -79,8 +79,9 @@ public class WxQrCodeManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxqrcode:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CurrentAppid String appid,@RequestBody Long[] ids) {
-        wxQrCodeService.removeByIds(Arrays.asList(ids));
+    public R delete(@CurrentAccountId String accountId,@RequestBody Long[] ids) {
+        wxQrCodeService.remove(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WxQrCode>()
+                .eq("account_id", accountId).in("id", Arrays.asList(ids)));
 
         return R.ok();
     }

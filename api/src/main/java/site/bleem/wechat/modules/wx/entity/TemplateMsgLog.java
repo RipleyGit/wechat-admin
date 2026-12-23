@@ -26,7 +26,11 @@ public class TemplateMsgLog implements Serializable {
     @TableId(type = IdType.AUTO)
     private Long logId;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     private String touser;
+    /** 粉丝 wx_user.user_id。业务查询按它关联，openid 只用于调微信接口 */
+    private String userId;
     private String templateId;
     private JSONArray data;
     private String url;

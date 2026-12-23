@@ -56,13 +56,13 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
 
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
-        String appid = (String) params.get("appid");
+        String accountId = (String) params.get("accountId");
         String code = (String) params.get("code");
         String name = (String) params.get("name");
         IPage<NotifyChannel> page = this.page(
                 new Query<NotifyChannel>().getPage(params),
                 new QueryWrapper<NotifyChannel>()
-                        .eq(StringUtils.hasText(appid), "appid", appid)
+                        .eq(StringUtils.hasText(accountId), "account_id", accountId)
                         .like(StringUtils.hasText(code), "code", code)
                         .like(StringUtils.hasText(name), "`name`", name)
                         .orderByDesc("id")
@@ -71,12 +71,12 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
     }
 
     @Override
-    public NotifyChannel getByCode(String appid, String code) {
-        if (!StringUtils.hasText(appid) || !StringUtils.hasText(code)) {
+    public NotifyChannel getByCode(String accountId, String code) {
+        if (!StringUtils.hasText(accountId) || !StringUtils.hasText(code)) {
             return null;
         }
         return this.getOne(new QueryWrapper<NotifyChannel>()
-                .eq("appid", appid)
+                .eq("account_id", accountId)
                 .eq("code", code)
                 .last("LIMIT 1"));
     }
@@ -85,6 +85,7 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
     public NotifyLog dispatch(NotifyChannel channel, JSONObject vars, String source) {
         NotifyLog notifyLog = new NotifyLog();
         notifyLog.setAppid(channel.getAppid());
+        notifyLog.setAccountId(channel.getAccountId());
         notifyLog.setChannelId(channel.getId());
         notifyLog.setChannelCode(channel.getCode());
         notifyLog.setSource(source);
@@ -135,14 +136,26 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
     }
 
     private List<String> resolveRecipients(NotifyChannel channel) throws Exception {
+        if (NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())) {
+            // 「指定粉丝」按 recipient_user_ids；迁移前的旧通道只有 recipient_value（openid）时退回它。
+            // 都限定在通道所属公众号下，发送时取微信要的 openid
+            boolean byUserId = StringUtils.hasText(channel.getRecipientUserIds());
+            List<String> refs = splitRecipients(byUserId ? channel.getRecipientUserIds() : channel.getRecipientValue());
+            if (refs.isEmpty()) {
+                return new ArrayList<>();
+            }
+            Map<String, String> openidByRef = new java.util.HashMap<>();
+            for (WxUser fan : wxUserService.list(new QueryWrapper<WxUser>()
+                    .eq("account_id", channel.getAccountId())
+                    .in(byUserId ? "user_id" : "openid", refs))) {
+                openidByRef.put(byUserId ? fan.getUserId() : fan.getOpenid(), fan.getOpenid());
+            }
+            return refs.stream().map(openidByRef::get).filter(java.util.Objects::nonNull)
+                    .distinct().collect(Collectors.toList());
+        }
         String value = channel.getRecipientValue();
         if (!StringUtils.hasText(value)) {
             return new ArrayList<>();
-        }
-        if (NotifyChannel.RECIPIENT_TYPE_OPENID.equals(channel.getRecipientType())) {
-            return java.util.Arrays.stream(value.split("[,，\\s]+"))
-                    .filter(StringUtils::hasText)
-                    .collect(Collectors.toList());
         }
 
         Long tagId = findTagIdByName(channel.getAppid(), value.trim());
@@ -150,10 +163,21 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
             throw new IllegalStateException("未找到标签[" + value + "]");
         }
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", channel.getAppid())
+                .eq("account_id", channel.getAccountId())
                 .eq("subscribe", true)
                 .apply("JSON_CONTAINS(tagid_list,{0})", String.valueOf(tagId)));
         return fans.stream().map(WxUser::getOpenid).collect(Collectors.toList());
+    }
+
+    /** 收件人分隔：英文/中文逗号、空白 */
+    public static List<String> splitRecipients(String value) {
+        if (!StringUtils.hasText(value)) {
+            return new ArrayList<>();
+        }
+        return java.util.Arrays.stream(value.split("[,，\\s]+"))
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .collect(Collectors.toList());
     }
 
     private Long findTagIdByName(String appid, String tagName) throws Exception {
@@ -320,12 +344,12 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
 
     @Override
     public PageUtils queryLogPage(Map<String, Object> params) {
-        String appid = (String) params.get("appid");
+        String accountId = (String) params.get("accountId");
         String channelCode = (String) params.get("channelCode");
         IPage<NotifyLog> page = notifyLogMapper.selectPage(
                 new Query<NotifyLog>().getPage(params),
                 new QueryWrapper<NotifyLog>()
-                        .eq(StringUtils.hasText(appid), "appid", appid)
+                        .eq(StringUtils.hasText(accountId), "account_id", accountId)
                         .eq(StringUtils.hasText(channelCode), "channel_code", channelCode)
                         .orderByDesc("id")
         );

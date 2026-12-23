@@ -36,6 +36,8 @@ public class WxQrCode implements Serializable {
     @TableId
     private Long id;
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
     /**
      * 二维码类型
      */

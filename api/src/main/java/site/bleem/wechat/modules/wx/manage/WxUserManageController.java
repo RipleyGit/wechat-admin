@@ -1,6 +1,8 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.R;
 import site.bleem.wechat.modules.wx.entity.WxUser;
@@ -17,7 +19,6 @@ import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.bean.tag.WxUserTag;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
@@ -41,6 +42,8 @@ public class WxUserManageController {
     private WxUserService userService;
     @Autowired
     private WxUserTagsService userTagsService;
+    @Autowired
+    private WxAccountService wxAccountService;
 
     /**
      * 列表
@@ -48,11 +51,13 @@ public class WxUserManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:wxuser:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) throws Exception {
-        params.put("appid",appid);
+    public R list(@CurrentAccountId String accountId, @RequestParam Map<String, Object> params) throws Exception {
+        params.put("accountId", accountId);
+        params.remove("appid");
         IPage<WxUser> queryPage = userService.queryPage(params);
 
-        Map<Long, String> tagNameById = userTagsService.getWxTags(appid).stream()
+        // 标签名要调微信接口取，只有这里需要 appid
+        Map<Long, String> tagNameById = userTagsService.getWxTags(wxAccountService.appidOf(accountId)).stream()
                 .collect(Collectors.toMap(WxUserTag::getId, WxUserTag::getName, (a, b) -> a));
 
         List<WxUserVO> records = queryPage.getRecords().stream().map(user -> {
@@ -76,27 +81,32 @@ public class WxUserManageController {
     }
 
     /**
-     * 列表
+     * 按 userId 批量查（旧页面传 openid 也能查到）。只返回当前公众号下的粉丝
      */
     @PostMapping("/listByIds")
     @RequiresPermissions("wx:wxuser:list")
     @ApiOperation(value = "列表-ID查询")
-    public R listByIds(@CurrentAppid String appid,@RequestBody String[] openids){
-        List<WxUser> users = userService.listByOpenids(Arrays.asList(openids));
+    public R listByIds(@CurrentAccountId String accountId, @RequestBody String[] ids) {
+        List<String> refs = Arrays.asList(ids);
+        List<WxUser> users = userService.list(new QueryWrapper<WxUser>()
+                .eq("account_id", accountId)
+                .and(w -> w.in("user_id", refs).or().in("openid", refs)));
         return R.ok().put(users);
     }
 
 
     /**
-     * 信息
+     * 信息。路径参数是 userId；旧页面传 openid 也能查到
      */
-    @GetMapping("/info/{openid}")
+    @GetMapping("/info/{id}")
     @RequiresPermissions("wx:wxuser:info")
     @ApiOperation(value = "详情")
-    public R info(@CurrentAppid String appid,@PathVariable("openid") String openid) {
-        WxUser wxUser = userService.getByOpenid(openid);
-
-        return R.ok().put(wxUser);
+    public R info(@CurrentAccountId String accountId, @PathVariable("id") String id) {
+        WxUser wxUser = userService.getByUserId(id);
+        if (wxUser == null) {
+            wxUser = userService.getByOpenid(id);
+        }
+        return R.ok().put(wxUser != null && accountId.equals(wxUser.getAccountId()) ? wxUser : null);
     }
 
     /**
@@ -105,8 +115,9 @@ public class WxUserManageController {
     @PostMapping("/syncWxUsers")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "同步用户列表到数据库")
-    public R syncWxUsers(@CurrentAppid String appid) {
-        userService.syncWxUsers(appid);
+    public R syncWxUsers(@CurrentAccountId String accountId) {
+        // 从微信拉粉丝列表，微信接口只认 appid
+        userService.syncWxUsers(wxAccountService.appidOf(accountId));
 
         return R.ok("任务已建立");
     }
@@ -119,14 +130,14 @@ public class WxUserManageController {
     @PostMapping("/updateRemark")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "设置粉丝备注（同步到微信）")
-    public R updateRemark(@CurrentAppid String appid, @RequestBody WxUserRemarkForm form) throws WxErrorException {
-        String openid = userService.resolveOpenid(appid, form.getUserId(), form.getOpenid());
+    public R updateRemark(@CurrentAccountId String accountId, @RequestBody WxUserRemarkForm form) throws WxErrorException {
+        WxUser fan = userService.requireFan(accountId, form.getUserId(), form.getOpenid());
         String remark = form.getRemark() == null ? "" : form.getRemark().trim();
         // 微信对备注长度有限制（30字符），提前挡掉，避免前端只拿到一句微信的报错
         if (remark.length() > 30) {
             return R.error("备注长度不得超过30个字符");
         }
-        userService.updateRemark(openid, remark, appid);
+        userService.updateRemark(fan, remark);
         return R.ok();
     }
 
@@ -139,21 +150,25 @@ public class WxUserManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:wxuser:save")
     @ApiOperation(value = "编辑粉丝资料")
-    public R save(@CurrentAppid String appid, @RequestBody WxUserEditForm form) throws WxErrorException {
-        // updateEditable 内部按 openid 写库，先把 userId 换成 openid
-        form.setOpenid(userService.resolveOpenid(appid, form.getUserId(), form.getOpenid()));
-        userService.updateEditable(form, appid);
+    public R save(@CurrentAccountId String accountId, @RequestBody WxUserEditForm form) throws WxErrorException {
+        WxUser fan = userService.requireFan(accountId, form.getUserId(), form.getOpenid());
+        userService.updateEditable(fan, form);
         return R.ok();
     }
 
     /**
-     * 删除
+     * 删除。请求体是 userId 数组；旧页面传 openid 数组也能删
      */
     @PostMapping("/delete")
     @RequiresPermissions("wx:wxuser:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CurrentAppid String appid,@RequestBody String[] ids) {
-        userService.removeByOpenids(Arrays.asList(ids));
+    public R delete(@CurrentAccountId String accountId, @RequestBody String[] ids) {
+        List<String> refs = Arrays.asList(ids);
+        List<String> userIds = userService.list(new QueryWrapper<WxUser>()
+                        .eq("account_id", accountId)
+                        .and(w -> w.in("user_id", refs).or().in("openid", refs)))
+                .stream().map(WxUser::getUserId).collect(Collectors.toList());
+        userService.removeByUserIds(accountId, userIds);
 
         return R.ok();
     }

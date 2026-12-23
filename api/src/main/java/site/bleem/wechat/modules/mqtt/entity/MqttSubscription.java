@@ -29,6 +29,8 @@ public class MqttSubscription implements Serializable {
 
     /** 公众号 appid，转发客服消息用这个号发 */
     private String appid;
+    /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
+    private String accountId;
 
     /** 订阅主题，支持通配符 + / # */
     private String topic;

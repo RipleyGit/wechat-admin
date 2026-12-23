@@ -34,6 +34,9 @@ public class MqttForwardRule implements Serializable {
     /** 目标粉丝 openid 数组 JSON，如 ["oXXX","oYYY"] */
     private String targetOpenids;
 
+    /** 目标粉丝 wx_user.user_id 数组 JSON，与 targetOpenids 一一对应。业务读这一列 */
+    private String targetUserIds;
+
     /** 0 停用 1 启用 */
     private Integer enabled;
 

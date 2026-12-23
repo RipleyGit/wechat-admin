@@ -19,7 +19,9 @@ public interface WxMsgReadMapper extends BaseMapper<WxMsgRead> {
      * 只增不减：并发下两个标记已读请求乱序到达时，小的那个不能把水位线拉回去。
      */
     int upsertLastReadMsgId(@Param("appid") String appid,
+                           @Param("accountId") String accountId,
                            @Param("openid") String openid,
+                           @Param("fanUserId") String fanUserId,
                            @Param("userId") Long userId,
                            @Param("lastReadMsgId") Long lastReadMsgId);
 }

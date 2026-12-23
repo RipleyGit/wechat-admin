@@ -158,7 +158,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
             return notLinkedView(miniAppid, miniOpenid);
         }
 
-        UpdateWrapper<WxUser> update = new UpdateWrapper<WxUser>().eq("openid", fan.getOpenid());
+        UpdateWrapper<WxUser> update = new UpdateWrapper<WxUser>().eq("user_id", fan.getUserId());
         if (!cancelled) {
             if (StringUtils.hasText(nickname)) update.set("nickname", nickname);
             if (userPhone != null) update.set("phone", userPhone);

@@ -28,29 +28,39 @@ public class WxUserTagsController {
     WxUserService wxUserService;
     private final WxMpService wxMpService;
 
+    private final H5Identity h5Identity;
+
     @GetMapping("/userTags")
     @ApiOperation(value = "当前用户的标签")
-    public R userTags(@CookieValue String appid,@CookieValue String openid){
-        if(openid==null){
+    public R userTags(@CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                      @CookieValue(value = "appid", required = false) String appid,
+                      @CookieValue(value = H5Identity.USER_ID_COOKIE, required = false) String userId,
+                      @CookieValue(value = "openid", required = false) String openid) {
+        if (userId == null && openid == null) {
             return R.error("none_openid");
         }
-        this.wxMpService.switchoverTo(appid);
-        WxUser wxUser = wxUserService.getByOpenid(openid);
-        if(wxUser==null){
-            wxUser=wxUserService.refreshUserInfo(openid,appid);
-            if(wxUser==null) {
-                return R.error("not_subscribed");
-            }
+        WxUser wxUser = h5Identity.fan(h5Identity.appid(accountId, appid), userId, openid);
+        if (wxUser == null) {
+            return R.error("not_subscribed");
         }
         return R.ok().put(wxUser.getTagidList());
     }
 
     @PostMapping("/tagging")
     @ApiOperation(value = "给用户绑定标签")
-    public R tagging(@CookieValue String appid,@CookieValue String openid , @RequestBody WxUserTaggingForm form) {
-        this.wxMpService.switchoverTo(appid);
+    public R tagging(@CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                     @CookieValue(value = "appid", required = false) String appid,
+                     @CookieValue(value = H5Identity.USER_ID_COOKIE, required = false) String userId,
+                     @CookieValue(value = "openid", required = false) String openid,
+                     @RequestBody WxUserTaggingForm form) {
+        WxUser fan = h5Identity.fan(h5Identity.appid(accountId, appid), userId, openid);
+        if (fan == null) {
+            return R.error("not_subscribed");
+        }
+        // 标签打在微信侧，微信接口只认 appid + openid
+        this.wxMpService.switchoverTo(fan.getAppid());
         try {
-            wxUserTagsService.tagging(form.getTagid(),openid);
+            wxUserTagsService.tagging(form.getTagid(), fan.getOpenid());
         }catch (WxErrorException e){
             WxError error = e.getError();
             if(50005==error.getErrorCode()){//未关注公众号
@@ -64,9 +74,17 @@ public class WxUserTagsController {
 
     @PostMapping("/untagging")
     @ApiOperation(value = "解绑标签")
-    public R untagging(@CookieValue String appid,@CookieValue String openid , @RequestBody WxUserTaggingForm form) throws WxErrorException {
-        this.wxMpService.switchoverTo(appid);
-        wxUserTagsService.untagging(form.getTagid(),openid);
+    public R untagging(@CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                       @CookieValue(value = "appid", required = false) String appid,
+                       @CookieValue(value = H5Identity.USER_ID_COOKIE, required = false) String userId,
+                       @CookieValue(value = "openid", required = false) String openid,
+                       @RequestBody WxUserTaggingForm form) throws WxErrorException {
+        WxUser fan = h5Identity.fan(h5Identity.appid(accountId, appid), userId, openid);
+        if (fan == null) {
+            return R.error("not_subscribed");
+        }
+        this.wxMpService.switchoverTo(fan.getAppid());
+        wxUserTagsService.untagging(form.getTagid(), fan.getOpenid());
         return R.ok();
     }
 }

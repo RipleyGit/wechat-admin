@@ -1,6 +1,6 @@
 package site.bleem.wechat.modules.wx.manage;
 
-import site.bleem.wechat.common.annotation.CurrentAppid;
+import site.bleem.wechat.common.annotation.CurrentAccountId;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -32,6 +32,12 @@ public class TemplateMsgLogManageController {
     private TemplateMsgLogService templateMsgLogService;
     @Autowired
     private WxMpService wxMpService;
+    @Autowired
+    private site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+
+    private static boolean owned(TemplateMsgLog log, String accountId) {
+        return log != null && accountId != null && accountId.equals(log.getAccountId());
+    }
 
     /**
      * 列表
@@ -39,8 +45,9 @@ public class TemplateMsgLogManageController {
     @GetMapping("/list")
     @RequiresPermissions("wx:templatemsglog:list")
     @ApiOperation(value = "列表")
-    public R list(@CurrentAppid String appid,@RequestParam Map<String, Object> params) {
-        params.put("appid",appid);
+    public R list(@CurrentAccountId String accountId,@RequestParam Map<String, Object> params) {
+        params.remove("appid");
+        params.put("accountId",accountId);
         PageUtils page = templateMsgLogService.queryPage(params);
 
         return R.ok().put(page);
@@ -53,10 +60,10 @@ public class TemplateMsgLogManageController {
     @GetMapping("/info/{logId}")
     @RequiresPermissions("wx:templatemsglog:info")
     @ApiOperation(value = "详情")
-    public R info(@CurrentAppid String appid,@PathVariable("logId") Integer logId) {
+    public R info(@CurrentAccountId String accountId,@PathVariable("logId") Integer logId) {
         TemplateMsgLog templateMsgLog = templateMsgLogService.getById(logId);
 
-        return R.ok().put(templateMsgLog);
+        return R.ok().put(owned(templateMsgLog, accountId) ? templateMsgLog : null);
     }
 
     /**
@@ -65,7 +72,10 @@ public class TemplateMsgLogManageController {
     @PostMapping("/save")
     @RequiresPermissions("wx:templatemsglog:save")
     @ApiOperation(value = "保存")
-    public R save(@CurrentAppid String appid,@RequestBody TemplateMsgLog templateMsgLog) {
+    public R save(@CurrentAccountId String accountId,@RequestBody TemplateMsgLog templateMsgLog) {
+        templateMsgLog.setLogId(null);
+        templateMsgLog.setAccountId(accountId);
+        templateMsgLog.setAppid(wxAccountService.appidOf(accountId));
         templateMsgLogService.save(templateMsgLog);
 
         return R.ok();
@@ -77,7 +87,13 @@ public class TemplateMsgLogManageController {
     @PostMapping("/update")
     @RequiresPermissions("wx:templatemsglog:update")
     @ApiOperation(value = "修改")
-    public R update(@CurrentAppid String appid,@RequestBody TemplateMsgLog templateMsgLog) {
+    public R update(@CurrentAccountId String accountId,@RequestBody TemplateMsgLog templateMsgLog) {
+        TemplateMsgLog existing = templateMsgLog.getLogId() == null ? null : templateMsgLogService.getById(templateMsgLog.getLogId());
+        if (!owned(existing, accountId)) {
+            return R.error("记录不存在");
+        }
+        templateMsgLog.setAccountId(existing.getAccountId());
+        templateMsgLog.setAppid(existing.getAppid());
         templateMsgLogService.updateById(templateMsgLog);
 
         return R.ok();
@@ -89,8 +105,9 @@ public class TemplateMsgLogManageController {
     @PostMapping("/delete")
     @RequiresPermissions("wx:templatemsglog:delete")
     @ApiOperation(value = "删除")
-    public R delete(@CurrentAppid String appid,@RequestBody Integer[] logIds) {
-        templateMsgLogService.removeByIds(Arrays.asList(logIds));
+    public R delete(@CurrentAccountId String accountId,@RequestBody Integer[] logIds) {
+        templateMsgLogService.remove(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<TemplateMsgLog>()
+                .eq("account_id", accountId).in("log_id", Arrays.asList(logIds)));
 
         return R.ok();
     }

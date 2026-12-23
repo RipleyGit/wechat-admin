@@ -30,15 +30,18 @@ import java.util.stream.Collectors;
 @Slf4j
 public class MsgTemplateServiceImpl extends ServiceImpl<MsgTemplateMapper, MsgTemplate> implements MsgTemplateService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
         String title = (String) params.get("title");
         String name = (String) params.get("name");
-        String appid = (String) params.get("appid");
+        String accountId = (String) params.get("accountId");
         IPage<MsgTemplate> page = this.page(
             new Query<MsgTemplate>().getPage(params),
             new QueryWrapper<MsgTemplate>()
-                .eq(StringUtils.hasText(appid), "appid", appid)
+                .eq(StringUtils.hasText(accountId), "account_id", accountId)
                 .like(StringUtils.hasText(title), "title", title)
                 .like(StringUtils.hasText(name), "name", name)
         );
@@ -47,9 +50,10 @@ public class MsgTemplateServiceImpl extends ServiceImpl<MsgTemplateMapper, MsgTe
     }
 
     @Override
-    public MsgTemplate selectByName(String name) {
+    public MsgTemplate selectByName(String accountId, String name) {
         Assert.hasText(name, "模板名称不得为空");
         return this.getOne(new QueryWrapper<MsgTemplate>()
+            .eq("account_id", accountId)
             .eq("name", name)
             .eq("status", 1)
             .last("LIMIT 1"));
@@ -57,12 +61,18 @@ public class MsgTemplateServiceImpl extends ServiceImpl<MsgTemplateMapper, MsgTe
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public void syncWxTemplate(String appid, List<WxMpTemplate> allPrivateTemplateList) throws WxErrorException {
-        List<MsgTemplate> templates = allPrivateTemplateList.stream().map(item -> new MsgTemplate(item, appid)).collect(Collectors.toList());
+    public void syncWxTemplate(String accountId, List<WxMpTemplate> allPrivateTemplateList) throws WxErrorException {
+        String appid = wxAccountService.appidOf(accountId);
+        List<MsgTemplate> templates = allPrivateTemplateList.stream().map(item -> {
+            MsgTemplate t = new MsgTemplate(item, appid);
+            t.setAccountId(accountId);
+            return t;
+        }).collect(Collectors.toList());
         List<String> templateIds = templates.stream().map(MsgTemplate::getTemplateId).collect(Collectors.toList());
         if (CollectionUtils.isNotEmpty(templateIds)) {
+            // 只删本公众号的旧行：原来按 template_id 全局删，会误删别的公众号的同 id 模板
             LambdaQueryWrapper<MsgTemplate> qryRoomUser = Wrappers.lambdaQuery();
-            qryRoomUser.in(MsgTemplate::getTemplateId, templateIds);
+            qryRoomUser.eq(MsgTemplate::getAccountId, accountId).in(MsgTemplate::getTemplateId, templateIds);
             this.remove(qryRoomUser);
             this.saveBatch(templates);
             return;

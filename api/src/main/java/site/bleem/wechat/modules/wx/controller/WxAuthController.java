@@ -38,6 +38,26 @@ public class WxAuthController {
     SysLogService sysLogService;
     private final WxMpService wxMpService;
     private final WxUserService wxUserService;
+    private final H5Identity h5Identity;
+
+    private static final int COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
+
+    /** 授权后写身份 cookie：userId 是新的标识；openid/openidToken 过渡期继续写，旧页面还在读 */
+    private void writeIdentityCookies(HttpServletResponse response, String openid, String userId) {
+        CookieUtil.setCookie(response, "openid", openid, COOKIE_MAX_AGE);
+        CookieUtil.setCookie(response, "openidToken", MD5Util.getMd5AndSalt(openid), COOKIE_MAX_AGE);
+        if (userId != null) {
+            CookieUtil.setCookie(response, H5Identity.USER_ID_COOKIE, userId, COOKIE_MAX_AGE);
+        }
+    }
+
+    private String requireAppid(String accountId, String legacyAppid) {
+        String appid = h5Identity.appid(accountId, legacyAppid);
+        if (appid == null) {
+            throw new site.bleem.wechat.common.exception.RRException("公众号不存在");
+        }
+        return appid;
+    }
 
     /**
      * 使用微信授权code换取openid
@@ -51,17 +71,16 @@ public class WxAuthController {
     @CrossOrigin
     @ApiOperation(value = "网页登录-code换取openid",notes = "scope为snsapi_base")
     public R codeToOpenid(HttpServletRequest request, HttpServletResponse response,
-                          @CookieValue String appid, @RequestBody WxH5OuthrizeForm form) {
+                          @CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                          @CookieValue(value = "appid", required = false) String legacyAppid, @RequestBody WxH5OuthrizeForm form) {
+        String appid = requireAppid(accountId, legacyAppid);
         try {
             this.wxMpService.switchoverTo(appid);
             WxOAuth2AccessToken token = wxMpService.getOAuth2Service().getAccessToken(form.getCode());
             String openid = token.getOpenId();
-            CookieUtil.setCookie(response, "openid", openid, 365 * 24 * 60 * 60);
-            String openidToken = MD5Util.getMd5AndSalt(openid);
-            CookieUtil.setCookie(response, "openidToken", openidToken, 365 * 24 * 60 * 60);
-            // 新增：返回 userId 对外标识；openid 保留在 cookie 中做过渡
-            WxUser user = wxUserService.getByOpenid(openid);
-            String userId = user != null ? user.getUserId() : null;
+            // 本地没有这个粉丝时从微信拉一次资料，拿到 userId
+            String userId = wxUserService.ensureUserId(appid, openid);
+            writeIdentityCookies(response, openid, userId);
             java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
             data.put("userId", userId);
             data.put("openid", openid);
@@ -84,19 +103,19 @@ public class WxAuthController {
     @CrossOrigin
     @ApiOperation(value = "网页登录-code换取用户信息",notes = "需scope为 snsapi_userinfo")
     public R codeToUserInfo(HttpServletRequest request, HttpServletResponse response,
-                            @CookieValue String appid,  @RequestBody WxH5OuthrizeForm form) {
+                            @CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                            @CookieValue(value = "appid", required = false) String legacyAppid, @RequestBody WxH5OuthrizeForm form) {
+        String appid = requireAppid(accountId, legacyAppid);
         try {
             this.wxMpService.switchoverTo(appid);
             WxOAuth2AccessToken token = wxMpService.getOAuth2Service().getAccessToken(form.getCode());
             WxOAuth2UserInfo userInfo = wxMpService.getOAuth2Service().getUserInfo(token,"zh_CN");
             String openid = userInfo.getOpenid();
-            CookieUtil.setCookie(response, "openid", openid, 365 * 24 * 60 * 60);
-            String openidToken = MD5Util.getMd5AndSalt(openid);
-            CookieUtil.setCookie(response, "openidToken", openidToken, 365 * 24 * 60 * 60);
             WxUser wxUser = new WxUser(userInfo, appid);
             wxUserService.updateOrInsert(wxUser);
             // 刷新拿到带 userId 的完整行
             WxUser fresh = wxUserService.getByOpenid(openid);
+            writeIdentityCookies(response, openid, fresh != null ? fresh.getUserId() : null);
             return R.ok().put(site.bleem.wechat.modules.wx.vo.WxUserPublicVO.from(
                     fresh != null ? fresh : wxUser));
         } catch (WxErrorException e) {
@@ -115,7 +134,11 @@ public class WxAuthController {
      */
     @GetMapping("/getShareSignature")
     @ApiOperation(value = "获取微信分享的签名配置",notes = "微信公众号添加了js安全域名的网站才能加载微信分享")
-    public R getShareSignature(HttpServletRequest request, HttpServletResponse response,@CookieValue String appid) throws WxErrorException {
+    public R getShareSignature(HttpServletRequest request, HttpServletResponse response,
+                               @CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                               @CookieValue(value = "appid", required = false) String legacyAppid) throws WxErrorException {
+        // 返回体里的 appId 是微信 JS-SDK 协议要求的，必须是真实 appid
+        String appid = requireAppid(accountId, legacyAppid);
         this.wxMpService.switchoverTo(appid);
         // 1.拼接url（当前网页的URL，不包含#及其后面部分）
         String wxShareUrl = request.getHeader(Constant.WX_CLIENT_HREF_HEADER);

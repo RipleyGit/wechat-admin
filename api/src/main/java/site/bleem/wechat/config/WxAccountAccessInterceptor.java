@@ -28,7 +28,7 @@ public class WxAccountAccessInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         SysUserEntity user = (SysUserEntity) SecurityUtils.getSubject().getPrincipal();
         if (user != null) {
-            wxAccountAccessService.assertAccessible(user.getUserId(), currentAccountResolver.resolveAppid(request));
+            wxAccountAccessService.assertAccessible(user.getUserId(), currentAccountResolver.resolveAccountId(request));
         }
         return true;
     }

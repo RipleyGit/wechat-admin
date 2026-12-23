@@ -48,19 +48,22 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
 
     @Override
     public void onMsgSaved(WxMsg msg) {
+        // account_id/user_id 由 WxMsgServiceImpl.addWxMsgSync 入库前补齐；补不齐时仍按 appid/openid 写，
+        // 迁移脚本的回填会补上
         if (msg == null || !StringUtils.hasText(msg.getAppid()) || !StringUtils.hasText(msg.getOpenid())) {
             return;
         }
         try {
             // 只有真正的互动才重置 48h 窗口，见 WINDOW_RESET_EVENTS
             if (msg.getInOut() == WxMsg.WxMsgInOut.IN && resetsWindow(msg)) {
-                this.baseMapper.upsertLastInTime(msg.getAppid(), msg.getOpenid(), msg.getCreateTime());
+                this.baseMapper.upsertLastInTime(msg.getAppid(), msg.getAccountId(),
+                        msg.getOpenid(), msg.getUserId(), msg.getCreateTime());
             }
             // 噪音类型不进会话列表：只有 event 的粉丝不该出现，
             // transfer_customer_service 也不该覆盖粉丝真实消息的摘要
             if (!HIDDEN_MSG_TYPES.contains(msg.getMsgType())) {
-                this.baseMapper.upsertLastMsg(msg.getAppid(), msg.getOpenid(),
-                        msg.getCreateTime(), buildSummary(msg));
+                this.baseMapper.upsertLastMsg(msg.getAppid(), msg.getAccountId(),
+                        msg.getOpenid(), msg.getUserId(), msg.getCreateTime(), buildSummary(msg));
             }
         } catch (Exception e) {
             // 会话状态是派生数据，更新失败不能影响消息本身入库
@@ -81,30 +84,34 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
     }
 
     @Override
-    public List<WxMsgSessionView> listSessions(String appid, Long userId, String keyword, int offset, int limit) {
-        return this.baseMapper.selectSessionViews(appid, userId, keyword, offset, limit);
+    public List<WxMsgSessionView> listSessions(String accountId, Long operatorId, String keyword, int offset, int limit) {
+        return this.baseMapper.selectSessionViews(accountId, operatorId, keyword, offset, limit);
     }
 
     @Override
-    public long countSessions(String appid, String keyword) {
-        return this.baseMapper.countSessions(appid, keyword);
+    public long countSessions(String accountId, String keyword) {
+        return this.baseMapper.countSessions(accountId, keyword);
     }
 
     @Override
-    public int countUnreadSessions(String appid, Long userId) {
-        return this.baseMapper.countUnreadSessions(appid, userId);
+    public int countUnreadSessions(String accountId, Long operatorId) {
+        return this.baseMapper.countUnreadSessions(accountId, operatorId);
     }
 
     @Override
-    public void markRead(String appid, String openid, Long userId, Long lastReadMsgId) {
-        wxMsgReadMapper.upsertLastReadMsgId(appid, openid, userId, lastReadMsgId);
+    public void markRead(site.bleem.wechat.modules.wx.entity.WxUser fan, Long operatorId, Long lastReadMsgId) {
+        wxMsgReadMapper.upsertLastReadMsgId(fan.getAppid(), fan.getAccountId(),
+                fan.getOpenid(), fan.getUserId(), operatorId, lastReadMsgId);
     }
 
     @Override
-    public WxMsgSession getSession(String appid, String openid) {
+    public WxMsgSession getSession(String accountId, String userId) {
+        if (!StringUtils.hasText(accountId) || !StringUtils.hasText(userId)) {
+            return null;
+        }
         return this.getOne(new QueryWrapper<WxMsgSession>()
-                .eq("appid", appid)
-                .eq("openid", openid), false);
+                .eq("account_id", accountId)
+                .eq("user_id", userId), false);
     }
 
     /**

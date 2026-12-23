@@ -44,6 +44,6 @@ public interface WxMsgService extends IService<WxMsg> {
      * @param limit    条数
      * @return 倒序结果，前端自己反转
      */
-    List<WxMsg> listTimeline(String appid, String openid, Long beforeId, int limit);
+    List<WxMsg> listTimeline(String accountId, String userId, Long beforeId, int limit);
 }
 

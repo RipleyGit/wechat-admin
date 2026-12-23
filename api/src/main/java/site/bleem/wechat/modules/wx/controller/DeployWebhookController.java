@@ -37,6 +37,7 @@ public class DeployWebhookController {
 
     private final DeployWebhookProperties deployWebhookProperties;
     private final NotifyService notifyService;
+    private final site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
 
     @PostMapping("/webhook")
     @ApiOperation(value = "接收部署结果并推送微信消息")
@@ -51,7 +52,9 @@ public class DeployWebhookController {
 
         // 成功和失败是两个通道，文案各自独立，不在这里做值映射
         String code = "success".equals(form.getStatus()) ? "deploy-success" : "deploy-failure";
-        NotifyChannel channel = notifyService.getByCode(deployWebhookProperties.getAppid(), code);
+        // 配置里写的是 appid（服务端配置，不是调用方传的），通道按 account_id 归属
+        NotifyChannel channel = notifyService.getByCode(
+                wxAccountService.accountIdOf(deployWebhookProperties.getAppid()), code);
         if (channel == null) {
             // 迁移脚本漏了 seed。返回 200 是因为 deploy.yml 的通知步骤是 continue-on-error，
             // 报错也不会让部署失败，只会把真正的原因埋在 Actions 日志里

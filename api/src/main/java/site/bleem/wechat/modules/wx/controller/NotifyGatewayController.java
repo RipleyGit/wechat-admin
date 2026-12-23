@@ -54,7 +54,7 @@ public class NotifyGatewayController {
         }
 
         // 走到这里调用方已经证明自己持有这个公众号的密钥，可以明确告诉它是哪里没配好
-        NotifyChannel channel = notifyService.getByCode(account.getAppid(), code);
+        NotifyChannel channel = notifyService.getByCode(account.getAccountId(), code);
         if (channel == null) {
             log.warn("推送网关找不到通道，appid={}, code={}", account.getAppid(), code);
             return R.error(404, "channel not found: " + code);

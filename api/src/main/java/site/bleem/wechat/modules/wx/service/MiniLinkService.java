@@ -313,7 +313,7 @@ public class MiniLinkService {
         boolean ok;
         try {
             ok = wxUserService.update(new UpdateWrapper<WxUser>()
-                .eq("openid", serviceOpenid)
+                .eq("user_id", fan.getUserId())
                 .and(w -> w.isNull("mini_openid").or().eq("mini_openid", miniOpenid))
                 .set("mini_appid", miniAppid)
                 .set("mini_openid", miniOpenid)

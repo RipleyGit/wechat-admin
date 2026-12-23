@@ -38,22 +38,25 @@ public interface WxMsgSessionService extends IService<WxMsgSession> {
     /**
      * 会话列表
      */
-    List<WxMsgSessionView> listSessions(String appid, Long userId, String keyword, int offset, int limit);
+    List<WxMsgSessionView> listSessions(String accountId, Long operatorId, String keyword, int offset, int limit);
 
-    long countSessions(String appid, String keyword);
+    long countSessions(String accountId, String keyword);
 
     /**
      * 有未读的会话数，全局红点用
      */
-    int countUnreadSessions(String appid, Long userId);
+    int countUnreadSessions(String accountId, Long operatorId);
 
     /**
      * 标记已读到指定消息 id
+     *
+     * @param fan        粉丝（requireFan 查出来的那一行）
+     * @param operatorId 当前运营 sys_user.user_id
      */
-    void markRead(String appid, String openid, Long userId, Long lastReadMsgId);
+    void markRead(site.bleem.wechat.modules.wx.entity.WxUser fan, Long operatorId, Long lastReadMsgId);
 
     /**
      * 粉丝最后一次交互时间，判断 48h 窗口用。无记录返回 null
      */
-    WxMsgSession getSession(String appid, String openid);
+    WxMsgSession getSession(String accountId, String userId);
 }

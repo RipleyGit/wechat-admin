@@ -16,12 +16,14 @@ public interface FanMessageService {
     /**
      * 距 48h 窗口关闭还剩多少毫秒，已关闭或无交互记录返回 0
      */
-    long remainingWindowMillis(String appid, String openid);
+    long remainingWindowMillis(String accountId, String userId);
 
     /**
      * 发文字
+     *
+     * @param fan 粉丝（requireFan 查出来的那一行），发送时用它的 appid/openid
      */
-    void sendText(String appid, String openid, String content);
+    void sendText(site.bleem.wechat.modules.wx.entity.WxUser fan, String content);
 
     /**
      * 发图片
@@ -29,5 +31,5 @@ public interface FanMessageService {
      * 同时做两件事：传临时素材拿 mediaId 用于发送，传 MinIO 拿长期 URL 用于气泡展示。
      * mediaId 三天过期，只存它的话出站气泡三天后就空了。
      */
-    void sendImage(String appid, String openid, MultipartFile file);
+    void sendImage(site.bleem.wechat.modules.wx.entity.WxUser fan, MultipartFile file);
 }

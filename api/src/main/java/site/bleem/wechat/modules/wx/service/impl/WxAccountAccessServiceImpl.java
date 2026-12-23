@@ -35,14 +35,15 @@ public class WxAccountAccessServiceImpl implements WxAccountAccessService {
         if (accessList.isEmpty()) {
             return Collections.emptyList();
         }
-        return wxAccountService.listByAppids(accessList.stream()
-            .map(SysUserWxAccount::getAppid)
+        return wxAccountService.listByIds(accessList.stream()
+            .map(SysUserWxAccount::getAccountId)
+            .filter(java.util.Objects::nonNull)
             .collect(Collectors.toList()));
     }
 
     @Override
-    public void assertAccessible(Long userId, String appid) {
-        if (appid == null || appid.trim().isEmpty()) {
+    public void assertAccessible(Long userId, String accountId) {
+        if (accountId == null || accountId.trim().isEmpty()) {
             throw new RRException("请先选择公众号");
         }
         if (userId != null && userId == Constant.SUPER_ADMIN) {
@@ -50,7 +51,7 @@ public class WxAccountAccessServiceImpl implements WxAccountAccessService {
         }
         Long count = accessMapper.selectCount(new QueryWrapper<SysUserWxAccount>()
             .eq("user_id", userId)
-            .eq("appid", appid));
+            .eq("account_id", accountId));
         if (count == null || count == 0) {
             throw new RRException("没有该公众号的操作权限");
         }

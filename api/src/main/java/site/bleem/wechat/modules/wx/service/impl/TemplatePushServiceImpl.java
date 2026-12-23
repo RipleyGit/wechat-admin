@@ -77,7 +77,7 @@ public class TemplatePushServiceImpl implements TemplatePushService {
 
         // 幂等：clientMsgId 命中已有批次就直接返回首次结果
         if (StringUtils.hasText(form.getClientMsgId())) {
-            WxPushBatch existed = findBatchByIdempotency(appid, form.getClientMsgId());
+            WxPushBatch existed = findBatchByIdempotency(account, form.getClientMsgId());
             if (existed != null) {
                 log.info("[通用推送] 幂等命中 appid={} clientMsgId={} batchId={} status={}",
                         appid, form.getClientMsgId(), existed.getBatchId(), existed.getStatus());
@@ -90,10 +90,10 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         try {
             wxMpService.switchoverTo(appid);
 
-            MsgTemplate template = resolveTemplate(appid, form.getTemplateId());
+            MsgTemplate template = resolveTemplate(account, form.getTemplateId());
             validateDataCoversKeywords(template, form.getData());
 
-            List<String> openids = resolveRecipients(appid, form.getTargets(), batch);
+            List<String> openids = resolveRecipients(account, form.getTargets(), batch);
 
             TemplatePushResult result = send(account, form, template, openids, batch);
             finalizeBatch(batch, result, WxPushBatch.STATUS_SUCCESS, WxPushBatch.STATUS_PARTIAL);
@@ -151,9 +151,9 @@ public class TemplatePushServiceImpl implements TemplatePushService {
      * 模板解析：本地 → 微信 → 400。只能拉该公众号已添加过的模板，
      * 任意 templateId 不会凭空变出来（docs §3）。
      */
-    private MsgTemplate resolveTemplate(String appid, String templateId) {
+    private MsgTemplate resolveTemplate(WxAccount account, String templateId) {
         MsgTemplate local = msgTemplateService.getOne(new QueryWrapper<MsgTemplate>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .eq("template_id", templateId)
                 .eq("status", 1)
                 .last("LIMIT 1"), false);
@@ -161,10 +161,10 @@ public class TemplatePushServiceImpl implements TemplatePushService {
             return local;
         }
 
-        List<WxMpTemplate> remote = fetchAllPrivateTemplates(appid);
+        List<WxMpTemplate> remote = fetchAllPrivateTemplates(account.getAppid());
         for (WxMpTemplate t : remote) {
             if (templateId.equals(t.getTemplateId())) {
-                return upsertTemplate(appid, t);
+                return upsertTemplate(account, t);
             }
         }
         throw new RRException("模板不存在或尚未添加到该公众号：" + templateId, 400);
@@ -198,12 +198,13 @@ public class TemplatePushServiceImpl implements TemplatePushService {
      * 按 (appid, template_id) 定向 upsert，不复用 syncWxTemplate：那个按 template_id 全局删除，
      * 会误删别的公众号的同名模板（docs §7）。
      */
-    private MsgTemplate upsertTemplate(String appid, WxMpTemplate remote) {
+    private MsgTemplate upsertTemplate(WxAccount account, WxMpTemplate remote) {
         MsgTemplate existing = msgTemplateService.getOne(new QueryWrapper<MsgTemplate>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .eq("template_id", remote.getTemplateId())
                 .last("LIMIT 1"), false);
-        MsgTemplate tpl = new MsgTemplate(remote, appid);
+        MsgTemplate tpl = new MsgTemplate(remote, account.getAppid());
+        tpl.setAccountId(account.getAccountId());
         if (existing != null) {
             tpl.setId(existing.getId());
             msgTemplateService.updateById(tpl);
@@ -247,7 +248,7 @@ public class TemplatePushServiceImpl implements TemplatePushService {
      * 收件人解析。四种来源各自校验存在性，再合并去重。
      * openid / 手机号 / 昵称命中已取关用户 → 整批 400；tagid 只展开 subscribe=1，不触发整批失败。
      */
-    private List<String> resolveRecipients(String appid, PushTarget targets, WxPushBatch batch) {
+    private List<String> resolveRecipients(WxAccount account, PushTarget targets, WxPushBatch batch) {
         List<String> errors = new ArrayList<>();
         List<String> unsubscribed = new ArrayList<>();
         // 用 LinkedHashMap 保稳定顺序：解析顺序就是去重后的发送顺序，便于调用方对照
@@ -257,32 +258,32 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         // user_id（18 位短码）→ 反查 openid
         if (!CollectionUtils.isEmpty(targets.getUserIds())) {
             requested += targets.getUserIds().size();
-            resolveByUserIds(appid, targets.getUserIds(), resolved, errors, unsubscribed);
+            resolveByUserIds(account, targets.getUserIds(), resolved, errors, unsubscribed);
         }
         // openid
         if (!CollectionUtils.isEmpty(targets.getOpenids())) {
             requested += targets.getOpenids().size();
-            resolveByOpenids(appid, targets.getOpenids(), resolved, errors, unsubscribed);
+            resolveByOpenids(account, targets.getOpenids(), resolved, errors, unsubscribed);
         }
         // 手机号：只查 wx_user.phone（docs §4.2）
         if (!CollectionUtils.isEmpty(targets.getPhones())) {
             requested += targets.getPhones().size();
-            resolveByPhones(appid, targets.getPhones(), resolved, errors, unsubscribed);
+            resolveByPhones(account, targets.getPhones(), resolved, errors, unsubscribed);
         }
         // 昵称：命中多个全部发送（docs §4.3）
         if (!CollectionUtils.isEmpty(targets.getNicknames())) {
             requested += targets.getNicknames().size();
-            resolveByNicknames(appid, targets.getNicknames(), resolved, errors, unsubscribed);
+            resolveByNicknames(account, targets.getNicknames(), resolved, errors, unsubscribed);
         }
         // 小程序 openid：经 wx_user.mini_openid 反查已关联的服务号粉丝
         if (!CollectionUtils.isEmpty(targets.getMiniOpenids())) {
             requested += targets.getMiniOpenids().size();
-            resolveByMiniOpenids(appid, targets.getMiniOpenids(), resolved, errors, unsubscribed);
+            resolveByMiniOpenids(account, targets.getMiniOpenids(), resolved, errors, unsubscribed);
         }
         // tagid：群体选择，只取 subscribe=1，不参与取关失败
         if (!CollectionUtils.isEmpty(targets.getTagids())) {
             requested += targets.getTagids().size();
-            resolveByTagids(appid, targets.getTagids(), resolved, errors);
+            resolveByTagids(account, targets.getTagids(), resolved, errors);
         }
 
         if (!errors.isEmpty()) {
@@ -306,11 +307,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         return new ArrayList<>(resolved.keySet());
     }
 
-    private void resolveByMiniOpenids(String appid, List<String> miniOpenids,
+    private void resolveByMiniOpenids(WxAccount account, List<String> miniOpenids,
                                       Map<String, String> resolved, List<String> errors,
                                       List<String> unsubscribed) {
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .in("mini_openid", miniOpenids));
         Set<String> found = fans.stream().map(WxUser::getMiniOpenid).collect(Collectors.toSet());
         List<String> missing = miniOpenids.stream()
@@ -322,11 +323,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         collectSubscribed(fans, resolved, unsubscribed);
     }
 
-    private void resolveByOpenids(String appid, List<String> openids,
+    private void resolveByOpenids(WxAccount account, List<String> openids,
                                   Map<String, String> resolved, List<String> errors,
                                   List<String> unsubscribed) {
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .in("openid", openids));
         Set<String> found = fans.stream().map(WxUser::getOpenid).collect(Collectors.toSet());
         List<String> missing = openids.stream()
@@ -338,11 +339,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         collectSubscribed(fans, resolved, unsubscribed);
     }
 
-    private void resolveByUserIds(String appid, List<String> userIds,
+    private void resolveByUserIds(WxAccount account, List<String> userIds,
                                   Map<String, String> resolved, List<String> errors,
                                   List<String> unsubscribed) {
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .in("user_id", userIds));
         Set<String> found = fans.stream().map(WxUser::getUserId).collect(Collectors.toSet());
         List<String> missing = userIds.stream()
@@ -354,11 +355,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         collectSubscribed(fans, resolved, unsubscribed);
     }
 
-    private void resolveByPhones(String appid, List<String> phones,
+    private void resolveByPhones(WxAccount account, List<String> phones,
                                  Map<String, String> resolved, List<String> errors,
                                  List<String> unsubscribed) {
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .in("phone", phones));
         Map<String, List<WxUser>> byPhone = fans.stream()
                 .filter(f -> StringUtils.hasText(f.getPhone()))
@@ -386,11 +387,11 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         }
     }
 
-    private void resolveByNicknames(String appid, List<String> nicknames,
+    private void resolveByNicknames(WxAccount account, List<String> nicknames,
                                     Map<String, String> resolved, List<String> errors,
                                     List<String> unsubscribed) {
         List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .in("nickname", nicknames));
         Map<String, List<WxUser>> byNickname = fans.stream()
                 .filter(f -> StringUtils.hasText(f.getNickname()))
@@ -412,13 +413,13 @@ public class TemplatePushServiceImpl implements TemplatePushService {
      * tagid 在本地展开成 openid。JSON_CONTAINS 用不上索引（docs §4.4 性能提示），
      * 当前 NotifyServiceImpl.resolveRecipients 也是这个做法，粉丝量不大时可接受。
      */
-    private void resolveByTagids(String appid, List<Integer> tagids,
+    private void resolveByTagids(WxAccount account, List<Integer> tagids,
                                  Map<String, String> resolved, List<String> errors) {
         List<WxUserTag> tags;
         try {
-            tags = wxUserTagsService.getWxTags(appid);
+            tags = wxUserTagsService.getWxTags(account.getAppid());
         } catch (WxErrorException e) {
-            log.warn("[通用推送] 拉取标签失败 appid={}", appid, e);
+            log.warn("[通用推送] 拉取标签失败 account.getAppid()={}", account.getAppid(), e);
             throw new RRException("拉取标签失败：" + e.getError().getErrorMsg(), 400);
         }
         Set<Long> validIds = tags.stream().map(WxUserTag::getId).collect(Collectors.toSet());
@@ -433,7 +434,7 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         for (Integer tagid : tagids) {
             // 群体选择只展开 subscribe=1；已取关的不参与，也不触发整批失败
             List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
-                    .eq("appid", appid)
+                    .eq("account_id", account.getAccountId())
                     .eq("subscribe", true)
                     .apply("JSON_CONTAINS(tagid_list,{0})", String.valueOf(tagid)));
             for (WxUser fan : fans) {
@@ -467,7 +468,8 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         // openid → userId 映射，失败结果里返回 userId 而不是 openid
         Map<String, String> openid2UserId = new LinkedHashMap<>();
         if (!openids.isEmpty()) {
-            List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>().in("openid", openids));
+            List<WxUser> fans = wxUserService.list(new QueryWrapper<WxUser>()
+                    .eq("account_id", account.getAccountId()).in("openid", openids));
             for (WxUser fan : fans) {
                 if (StringUtils.hasText(fan.getUserId())) {
                     openid2UserId.put(fan.getOpenid(), fan.getUserId());
@@ -494,14 +496,14 @@ public class TemplatePushServiceImpl implements TemplatePushService {
                         .build();
                 String sendResult = wxMpService.getTemplateMsgService().sendTemplateMsg(msg);
                 success++;
-                logTemplateMsg(msg, appid, sendResult, batchId);
+                logTemplateMsg(msg, account, openid2UserId.get(openid), sendResult, batchId);
             } catch (Exception e) {
                 log.warn("[通用推送] 单条发送失败 appid={} openid={} batchId={}", appid, openid, batchId, e);
                 if (result.getFailures().size() < MAX_FAILURES_IN_RESPONSE) {
                     result.getFailures().add(new TemplatePushResult.Failure(
                             openid, openid2UserId.get(openid), brief(e.getMessage())));
                 }
-                logTemplateMsgFail(openid, form, appid, miniProgram, data, e.getMessage(), batchId);
+                logTemplateMsgFail(openid, openid2UserId.get(openid), form, account, miniProgram, data, e.getMessage(), batchId);
             }
             sleepQuietly();
         }
@@ -533,15 +535,18 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         return mp;
     }
 
-    private void logTemplateMsg(WxMpTemplateMessage msg, String appid, String sendResult, String batchId) {
+    private void logTemplateMsg(WxMpTemplateMessage msg, WxAccount account, String userId,
+                                String sendResult, String batchId) {
         // send_result 列是 varchar(255)，异常摘要可能更长
-        TemplateMsgLog logEntry = new TemplateMsgLog(msg, appid, truncate(sendResult, 255));
+        TemplateMsgLog logEntry = new TemplateMsgLog(msg, account.getAppid(), truncate(sendResult, 255));
+        logEntry.setAccountId(account.getAccountId());
+        logEntry.setUserId(userId);
         logEntry.setBatchId(batchId);
         logEntry.setSource(WxPushBatch.SOURCE_API);
         templateMsgLogMapper.insert(logEntry);
     }
 
-    private void logTemplateMsgFail(String openid, TemplatePushForm form, String appid,
+    private void logTemplateMsgFail(String openid, String userId, TemplatePushForm form, WxAccount account,
                                     WxMpTemplateMessage.MiniProgram miniProgram,
                                     List<WxMpTemplateData> data, String reason, String batchId) {
         WxMpTemplateMessage msg = WxMpTemplateMessage.builder()
@@ -551,7 +556,9 @@ public class TemplatePushServiceImpl implements TemplatePushService {
                 .miniProgram(miniProgram)
                 .data(data)
                 .build();
-        TemplateMsgLog logEntry = new TemplateMsgLog(msg, appid, truncate("失败：" + brief(reason), 255));
+        TemplateMsgLog logEntry = new TemplateMsgLog(msg, account.getAppid(), truncate("失败：" + brief(reason), 255));
+        logEntry.setAccountId(account.getAccountId());
+        logEntry.setUserId(userId);
         logEntry.setBatchId(batchId);
         logEntry.setSource(WxPushBatch.SOURCE_API);
         templateMsgLogMapper.insert(logEntry);
@@ -562,6 +569,7 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         WxPushBatch batch = new WxPushBatch();
         batch.setBatchId(generateBatchId());
         batch.setAppid(account.getAppid());
+        batch.setAccountId(account.getAccountId());
         batch.setClientMsgId(form.getClientMsgId());
         batch.setSendType(WxPushBatch.SEND_TYPE_TEMPLATE);
         batch.setTemplateId(form.getTemplateId());
@@ -584,9 +592,9 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
-    private WxPushBatch findBatchByIdempotency(String appid, String clientMsgId) {
+    private WxPushBatch findBatchByIdempotency(WxAccount account, String clientMsgId) {
         return wxPushBatchMapper.selectOne(new QueryWrapper<WxPushBatch>()
-                .eq("appid", appid)
+                .eq("account_id", account.getAccountId())
                 .eq("client_msg_id", clientMsgId)
                 .last("LIMIT 1"));
     }

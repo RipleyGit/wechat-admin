@@ -27,19 +27,21 @@ public class WxMsgServiceImpl extends ServiceImpl<WxMsgMapper, WxMsg> implements
 
     private final WxMsgSessionService wxMsgSessionService;
     private final MediaStoreService mediaStoreService;
+    private final site.bleem.wechat.modules.wx.service.WxAccountService wxAccountService;
+    private final site.bleem.wechat.modules.wx.service.WxUserService wxUserService;
 
     @Override
     public PageUtils queryPage(Map<String, Object> params) {
         String msgTypes = (String)params.get("msgTypes");
         String startTime = (String)params.get("startTime");
-        String openid = (String)params.get("openid");
-        String appid = (String) params.get("appid");
+        String userId = (String)params.get("userId");
+        String accountId = (String) params.get("accountId");
         IPage<WxMsg> page = this.page(
                 new Query<WxMsg>().getPage(params),
                 new QueryWrapper<WxMsg>()
-                        .eq(StringUtils.hasText(appid), "appid", appid)
+                        .eq(StringUtils.hasText(accountId), "account_id", accountId)
                         .in(StringUtils.hasText(msgTypes),"msg_type", Arrays.asList(msgTypes.split(",")))
-                        .eq(StringUtils.hasText(openid),"openid",openid)
+                        .eq(StringUtils.hasText(userId),"user_id",userId)
                         .ge(StringUtils.hasText(startTime),"create_time",startTime)
         );
 
@@ -58,6 +60,14 @@ public class WxMsgServiceImpl extends ServiceImpl<WxMsgMapper, WxMsg> implements
 
     @Override
     public void addWxMsgSync(WxMsg msg) {
+        // 所有 wx_msg 写入都经过这里：消息来源（微信推送、客服回复、MQTT 转发）只知道 appid/openid，
+        // 业务查询按 account_id/user_id，在这一处补齐
+        if (!StringUtils.hasText(msg.getAccountId())) {
+            msg.setAccountId(wxAccountService.accountIdOf(msg.getAppid()));
+        }
+        if (!StringUtils.hasText(msg.getUserId())) {
+            msg.setUserId(wxUserService.ensureUserId(msg.getAppid(), msg.getOpenid()));
+        }
         this.baseMapper.insert(msg);
         // 派生会话状态，异常已在内部吞掉
         wxMsgSessionService.onMsgSaved(msg);
@@ -65,10 +75,10 @@ public class WxMsgServiceImpl extends ServiceImpl<WxMsgMapper, WxMsg> implements
     }
 
     @Override
-    public List<WxMsg> listTimeline(String appid, String openid, Long beforeId, int limit) {
+    public List<WxMsg> listTimeline(String accountId, String userId, Long beforeId, int limit) {
         return this.list(new QueryWrapper<WxMsg>()
-                .eq("appid", appid)
-                .eq("openid", openid)
+                .eq("account_id", accountId)
+                .eq("user_id", userId)
                 .notIn("msg_type", WxMsgSessionService.HIDDEN_MSG_TYPES)
                 .lt(beforeId != null, "id", beforeId)
                 .orderByDesc("id")

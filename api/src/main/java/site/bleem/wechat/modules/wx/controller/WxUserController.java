@@ -27,12 +27,15 @@ public class WxUserController {
     @Autowired
     WxUserService wxUserService;
     private final WxMpService wxMpService;
+    private final H5Identity h5Identity;
 
     @GetMapping("/getUserInfo")
     @ApiOperation(value = "获取粉丝信息")
-    public R getUserInfo(@CookieValue String appid,@CookieValue String openid){
-        this.wxMpService.switchoverTo(appid);
-        WxUser wxUser = wxUserService.getByOpenid(openid);
+    public R getUserInfo(@CookieValue(value = H5Identity.ACCOUNT_ID_COOKIE, required = false) String accountId,
+                         @CookieValue(value = "appid", required = false) String appid,
+                         @CookieValue(value = H5Identity.USER_ID_COOKIE, required = false) String userId,
+                         @CookieValue(value = "openid", required = false) String openid) {
+        WxUser wxUser = h5Identity.fan(h5Identity.appid(accountId, appid), userId, openid);
         return R.ok().put(site.bleem.wechat.modules.wx.vo.WxUserPublicVO.from(wxUser));
     }
 }
