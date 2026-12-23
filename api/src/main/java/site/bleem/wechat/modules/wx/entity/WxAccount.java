@@ -22,15 +22,16 @@ public class WxAccount implements Serializable {
 	private static final long serialVersionUID = 1L;
 
 	/**
-	 * id
+	 * 主键，18 位 UUID 短码。新建时由 WxAccountServiceImpl.saveOrUpdateWxAccount 生成，替代 appid 在外部接口中暴露。
 	 */
 	@TableId(type = IdType.INPUT)
+	private String accountId;
+	/**
+	 * 微信 appid，唯一键 uk_appid。getById 走的是 accountId，按 appid 查用
+	 * {@code WxAccountService.getByAppid}
+	 */
 	@NotEmpty(message = "appid不得为空")
 	private String appid;
-	/**
-	 * 对外业务标识，18 位 UUID 短码。新建时自动生成，替代 appid 在外部接口中暴露。
-	 */
-	private String accountId;
 	/**
 	 * 公众号名称
 	 */
@@ -84,12 +85,5 @@ public class WxAccount implements Serializable {
 	/** 生成 18 位 UUID 短码（去横线取前 18 位） */
 	public static String generateShortId() {
 		return UUID.randomUUID().toString().replace("-", "").substring(0, 18);
-	}
-
-	/** 保存前自动填充 accountId */
-	public void ensureAccountId() {
-		if (accountId == null || accountId.isEmpty()) {
-			accountId = generateShortId();
-		}
 	}
 }

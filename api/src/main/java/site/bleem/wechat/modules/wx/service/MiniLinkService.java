@@ -291,7 +291,7 @@ public class MiniLinkService {
         String miniOpenid = info.getString("miniOpenid");
 
         // 本地粉丝表可能没同步过这个人，或者记录的是旧的关注状态，以微信为准再查一次
-        WxUser fan = wxUserService.getById(serviceOpenid);
+        WxUser fan = wxUserService.getByOpenid(serviceOpenid);
         if (fan == null || !fan.isSubscribe()) {
             WxUser fresh = wxUserService.refreshUserInfo(serviceOpenid, serviceAppid);
             if (fresh != null) fan = fresh;

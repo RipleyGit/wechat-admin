@@ -32,7 +32,7 @@ public class WxUserController {
     @ApiOperation(value = "获取粉丝信息")
     public R getUserInfo(@CookieValue String appid,@CookieValue String openid){
         this.wxMpService.switchoverTo(appid);
-        WxUser wxUser = wxUserService.getById(openid);
+        WxUser wxUser = wxUserService.getByOpenid(openid);
         return R.ok().put(site.bleem.wechat.modules.wx.vo.WxUserPublicVO.from(wxUser));
     }
 }

@@ -100,7 +100,10 @@ mvn compile -DskipTests
 
 新表的约定（参考 `wx_notify_channel`、`wx_mini_user`）：
 
-- 自增 `bigint id` 主键 + 业务唯一键，不要再用 `wx_user` 那种「openid 当主键」
+- 自增 `bigint id` 主键 + 业务唯一键，不要用微信标识（openid / appid）当主键
+- `wx_account` 主键是 `account_id`、`wx_user` 主键是 `user_id`（18 位 UUID 短码），
+  `appid` / `openid` 只是唯一键。**按 appid / openid 查别用 `getById`**，
+  用 `WxAccountService.getByAppid`、`WxUserService.getByOpenid` / `listByOpenids`
 - `create_time` / `update_time` 用数据库默认值与 `ON UPDATE`，
   **项目里没有 `MetaObjectHandler`**，实体上别用 `@TableField(fill=...)`
 - JSON 列用 `longtext ... CHECK (json_valid(...))`，实体侧用 fastjson 的 `JSONArray`
@@ -110,7 +113,7 @@ mvn compile -DskipTests
 
 | 表 | 是谁 | 主键 / 唯一键 |
 |----|------|--------------|
-| `wx_user` | **公众号粉丝**。语义全是公众号概念（`subscribe`、`subscribe_time`、`tagid_list`、`subscribe_scene`） | 主键 `openid` |
+| `wx_user` | **公众号粉丝**。语义全是公众号概念（`subscribe`、`subscribe_time`、`tagid_list`、`subscribe_scene`） | 主键 `user_id`，唯一键 `openid` |
 | `wx_mini_user` | **门户小程序用户**。档案 + 应用可见性（`app_codes` / `default_code`） | 唯一键 `(mini_appid, mini_openid)` |
 
 同一个人在小程序下的 openid 与在公众号下的 openid **不是同一个值**。两张表靠

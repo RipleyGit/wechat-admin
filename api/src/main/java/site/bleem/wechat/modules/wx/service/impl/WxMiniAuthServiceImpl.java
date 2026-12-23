@@ -167,7 +167,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         update.set("profile_filled", true);
         wxUserService.update(update);
 
-        WxUser fresh = wxUserService.getById(fan.getOpenid());
+        WxUser fresh = wxUserService.getByOpenid(fan.getOpenid());
         return linkedView(miniAppid, miniOpenid, fresh != null ? fresh : fan);
     }
 

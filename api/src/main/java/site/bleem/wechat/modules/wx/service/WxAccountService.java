@@ -5,6 +5,7 @@ import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.modules.wx.entity.WxAccount;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,17 +40,29 @@ public interface WxAccountService extends IService<WxAccount> {
     WxAccount getByMiniAppid(String miniAppid);
 
     /**
-     * 按 account_id（18 位短码）找公众号，找不到返回 null
+     * 按 account_id（主键）找公众号，找不到返回 null。等价于 getById
      */
     WxAccount getByAccountId(String accountId);
+
+    /**
+     * 按微信 appid 找公众号，找不到返回 null。主键已是 account_id，别再用 getById(appid)
+     */
+    WxAccount getByAppid(String appid);
+
+    /**
+     * 按微信 appid 批量查
+     */
+    List<WxAccount> listByAppids(Collection<String> appids);
+
+    /**
+     * 按微信 appid 删除，并从运行时移除对应的公众号配置
+     */
+    boolean removeByAppids(Collection<String> appids);
 
     /**
      * 生成新的推送密钥并写库，旧密钥立即失效
      * @return 新密钥明文
      */
     String regenerateNotifySecret(String appid);
-
-    @Override
-    boolean removeByIds(Collection<?> idList);
 }
 

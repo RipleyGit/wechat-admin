@@ -52,7 +52,7 @@ public class ScanSessionService {
 
         // 昵称和头像是事件里拿不到的。扫码关注时 SubscribeHandler 刚同步过，直接用本地档案；
         // 本地没有或不完整（老粉扫码）才回查微信
-        WxUser user = wxUserService.getById(openid);
+        WxUser user = wxUserService.getByOpenid(openid);
         if (user == null || !StringUtils.hasText(user.getNickname())) {
             WxUser fresh = wxUserService.refreshUserInfo(openid, appid);
             if (fresh != null) {

@@ -35,7 +35,7 @@ public class WxUserTagsController {
             return R.error("none_openid");
         }
         this.wxMpService.switchoverTo(appid);
-        WxUser wxUser = wxUserService.getById(openid);
+        WxUser wxUser = wxUserService.getByOpenid(openid);
         if(wxUser==null){
             wxUser=wxUserService.refreshUserInfo(openid,appid);
             if(wxUser==null) {

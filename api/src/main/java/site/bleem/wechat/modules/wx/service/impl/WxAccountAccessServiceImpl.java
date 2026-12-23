@@ -35,7 +35,7 @@ public class WxAccountAccessServiceImpl implements WxAccountAccessService {
         if (accessList.isEmpty()) {
             return Collections.emptyList();
         }
-        return wxAccountService.listByIds(accessList.stream()
+        return wxAccountService.listByAppids(accessList.stream()
             .map(SysUserWxAccount::getAppid)
             .collect(Collectors.toList()));
     }

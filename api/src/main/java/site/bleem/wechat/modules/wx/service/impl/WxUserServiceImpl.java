@@ -25,6 +25,7 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -182,7 +183,7 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
         Assert.hasText(form.getOpenid(), "openid不得为空");
         // 备注只在真变化时才调微信：改城市/手机号不该被一次微信抖动连带失败
         String remark = form.getRemark() == null ? "" : form.getRemark().trim();
-        WxUser current = this.getById(form.getOpenid());
+        WxUser current = this.getByOpenid(form.getOpenid());
         String currentRemark = current == null || current.getRemark() == null ? "" : current.getRemark();
         if (!currentRemark.equals(remark)) {
             this.updateRemark(form.getOpenid(), remark, appid);
@@ -200,13 +201,31 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
     @Override
     public WxUser getByUserId(String userId) {
         if (!StringUtils.hasText(userId)) return null;
-        return this.getOne(new QueryWrapper<WxUser>().eq("user_id", userId).last("LIMIT 1"), false);
+        return this.getById(userId);
     }
 
     @Override
     public List<WxUser> listByUserIds(List<String> userIds) {
-        if (userIds == null || userIds.isEmpty()) return java.util.Collections.emptyList();
-        return this.list(new QueryWrapper<WxUser>().in("user_id", userIds));
+        if (userIds == null || userIds.isEmpty()) return Collections.emptyList();
+        return this.listByIds(userIds);
+    }
+
+    @Override
+    public WxUser getByOpenid(String openid) {
+        if (!StringUtils.hasText(openid)) return null;
+        return this.getOne(new QueryWrapper<WxUser>().eq("openid", openid).last("LIMIT 1"), false);
+    }
+
+    @Override
+    public List<WxUser> listByOpenids(Collection<String> openids) {
+        if (openids == null || openids.isEmpty()) return Collections.emptyList();
+        return this.list(new QueryWrapper<WxUser>().in("openid", openids));
+    }
+
+    @Override
+    public boolean removeByOpenids(Collection<String> openids) {
+        if (openids == null || openids.isEmpty()) return false;
+        return this.remove(new QueryWrapper<WxUser>().in("openid", openids));
     }
 
     @Override

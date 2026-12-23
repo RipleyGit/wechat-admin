@@ -60,7 +60,7 @@ public class WxAuthController {
             String openidToken = MD5Util.getMd5AndSalt(openid);
             CookieUtil.setCookie(response, "openidToken", openidToken, 365 * 24 * 60 * 60);
             // 新增：返回 userId 对外标识；openid 保留在 cookie 中做过渡
-            WxUser user = wxUserService.getById(openid);
+            WxUser user = wxUserService.getByOpenid(openid);
             String userId = user != null ? user.getUserId() : null;
             java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
             data.put("userId", userId);
@@ -96,7 +96,7 @@ public class WxAuthController {
             WxUser wxUser = new WxUser(userInfo, appid);
             wxUserService.updateOrInsert(wxUser);
             // 刷新拿到带 userId 的完整行
-            WxUser fresh = wxUserService.getById(openid);
+            WxUser fresh = wxUserService.getByOpenid(openid);
             return R.ok().put(site.bleem.wechat.modules.wx.vo.WxUserPublicVO.from(
                     fresh != null ? fresh : wxUser));
         } catch (WxErrorException e) {

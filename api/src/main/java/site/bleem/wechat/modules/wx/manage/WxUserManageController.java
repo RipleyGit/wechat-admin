@@ -81,7 +81,7 @@ public class WxUserManageController {
     @RequiresPermissions("wx:wxuser:list")
     @ApiOperation(value = "列表-ID查询")
     public R listByIds(@CookieValue String appid,@RequestBody String[] openids){
-        List<WxUser> users = userService.listByIds(Arrays.asList(openids));
+        List<WxUser> users = userService.listByOpenids(Arrays.asList(openids));
         return R.ok().put(users);
     }
 
@@ -93,7 +93,7 @@ public class WxUserManageController {
     @RequiresPermissions("wx:wxuser:info")
     @ApiOperation(value = "详情")
     public R info(@CookieValue String appid,@PathVariable("openid") String openid) {
-        WxUser wxUser = userService.getById(openid);
+        WxUser wxUser = userService.getByOpenid(openid);
 
         return R.ok().put(wxUser);
     }
@@ -155,7 +155,7 @@ public class WxUserManageController {
     @RequiresPermissions("wx:wxuser:delete")
     @ApiOperation(value = "删除")
     public R delete(@CookieValue String appid,@RequestBody String[] ids) {
-        userService.removeByIds(Arrays.asList(ids));
+        userService.removeByOpenids(Arrays.asList(ids));
 
         return R.ok();
     }

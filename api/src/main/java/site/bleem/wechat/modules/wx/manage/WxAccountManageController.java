@@ -53,7 +53,7 @@ public class WxAccountManageController {
     @RequiresPermissions("wx:wxaccount:info")
     @ApiOperation(value = "详情")
     public R info(@PathVariable("appid") String appid){
-		WxAccount wxAccount = wxAccountService.getById(appid);
+		WxAccount wxAccount = wxAccountService.getByAppid(appid);
         return R.ok().put(wxAccount);
     }
 
@@ -76,7 +76,7 @@ public class WxAccountManageController {
     @RequiresPermissions("wx:wxaccount:delete")
     @ApiOperation(value = "删除")
     public R delete(@RequestBody String[] appids){
-		wxAccountService.removeByIds(Arrays.asList(appids));
+		wxAccountService.removeByAppids(Arrays.asList(appids));
 
         return R.ok();
     }

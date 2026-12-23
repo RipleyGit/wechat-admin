@@ -26,13 +26,17 @@ import java.util.UUID;
 public class WxUser implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    /**
+     * 主键，18 位 UUID 短码。新建时由 {@link #ensureUserId()} 生成，替代 openid 在外部接口中暴露。
+     */
     @TableId(type = IdType.INPUT)
+    private String userId;
+    /**
+     * 公众号 openid，唯一键 uk_openid。getById 走的是 userId，按 openid 查用
+     * {@code WxUserService.getByOpenid}
+     */
     private String openid;
     private String appid;
-    /**
-     * 对外业务标识，18 位 UUID 短码。新建时自动生成，替代 openid 在外部接口中暴露。
-     */
-    private String userId;
     private String phone;
     private String nickname;
     private Integer sex;

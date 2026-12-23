@@ -160,7 +160,9 @@ public class MqttForwardServiceImpl implements MqttForwardService {
             openids.add(s.getOpenid());
         }
         try {
-            List<WxUser> users = wxUserMapper.selectBatchIds(openids);
+            // 主键已是 user_id，不能用 selectBatchIds(openids)
+            List<WxUser> users = wxUserMapper.selectList(
+                    new QueryWrapper<WxUser>().in("openid", openids));
             Map<String, WxUser> byOpenid = new HashMap<>(users.size());
             for (WxUser u : users) {
                 byOpenid.put(u.getOpenid(), u);

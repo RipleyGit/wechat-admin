@@ -6,6 +6,7 @@ import me.chanjar.weixin.common.error.WxErrorException;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.form.WxUserEditForm;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -60,7 +61,7 @@ public interface WxUserService extends IService<WxUser> {
     void updateEditable(WxUserEditForm form, String appid) throws WxErrorException;
 
     /**
-     * 按 user_id（18 位短码）查粉丝，找不到返回 null
+     * 按 user_id（主键）查粉丝，找不到返回 null。等价于 getById
      */
     WxUser getByUserId(String userId);
 
@@ -68,6 +69,21 @@ public interface WxUserService extends IService<WxUser> {
      * 批量按 user_id 查粉丝
      */
     List<WxUser> listByUserIds(List<String> userIds);
+
+    /**
+     * 按公众号 openid 查粉丝，找不到返回 null。主键已是 user_id，别再用 getById(openid)
+     */
+    WxUser getByOpenid(String openid);
+
+    /**
+     * 按公众号 openid 批量查粉丝
+     */
+    List<WxUser> listByOpenids(Collection<String> openids);
+
+    /**
+     * 按公众号 openid 批量删除
+     */
+    boolean removeByOpenids(Collection<String> openids);
 
     /**
      * 取消关注，更新关注状态

@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.baomidou.mybatisplus.extension.toolkit.SqlHelper;
 import site.bleem.wechat.common.utils.PageUtils;
 import site.bleem.wechat.common.utils.Query;
 import site.bleem.wechat.modules.wx.config.WxHttpProxyProperties;
@@ -24,6 +23,7 @@ import org.springframework.util.StringUtils;
 import javax.annotation.PostConstruct;
 import java.security.SecureRandom;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -78,7 +78,12 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     @Override
     public boolean saveOrUpdateWxAccount(WxAccount entity) {
         Assert.notNull(entity, "WxAccount不得为空");
-        entity.ensureAccountId();
+        Assert.hasText(entity.getAppid(), "appid不得为空");
+        // 主键是 account_id，但「是不是同一个公众号」仍按 appid 判断：
+        // 已存在就沿用库里的 account_id（不信任调用方传的），不存在才生成新的。
+        // 否则表单不带 accountId 时会被当成新行插入，撞 uk_appid。
+        WxAccount existing = getByAppid(entity.getAppid());
+        entity.setAccountId(existing != null ? existing.getAccountId() : WxAccount.generateShortId());
         boolean saveOrUpdate = saveOrUpdate(entity);
         log.info(" saveOrUpdate {} appid: {} ", saveOrUpdate, entity.getAppid());
         this.addAccountToRuntime(entity);
@@ -105,7 +110,28 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
     @Override
     public WxAccount getByAccountId(String accountId) {
         if (!StringUtils.hasText(accountId)) return null;
-        return this.getOne(new QueryWrapper<WxAccount>().eq("account_id", accountId).last("LIMIT 1"), false);
+        return this.getById(accountId);
+    }
+
+    @Override
+    public WxAccount getByAppid(String appid) {
+        if (!StringUtils.hasText(appid)) return null;
+        return this.getOne(new QueryWrapper<WxAccount>().eq("appid", appid).last("LIMIT 1"), false);
+    }
+
+    @Override
+    public List<WxAccount> listByAppids(Collection<String> appids) {
+        if (appids == null || appids.isEmpty()) return Collections.emptyList();
+        return this.list(new QueryWrapper<WxAccount>().in("appid", appids));
+    }
+
+    @Override
+    public boolean removeByAppids(Collection<String> appids) {
+        Assert.notEmpty(appids, "WxAccount不得为空");
+        // 更新wxMpService配置
+        log.info("同步移除公众号配置");
+        appids.forEach(wxMpService::removeConfigStorage);
+        return this.remove(new QueryWrapper<WxAccount>().in("appid", appids));
     }
 
     @Override
@@ -119,15 +145,6 @@ public class WxAccountServiceImpl extends ServiceImpl<WxAccountMapper, WxAccount
         // 只改这一列，不走 saveOrUpdateWxAccount：推送密钥和微信运行时配置无关，不用重新注册账号
         this.update(new UpdateWrapper<WxAccount>().eq("appid", appid).set("notify_secret", secret.toString()));
         return secret.toString();
-    }
-
-    @Override
-    public boolean removeByIds(Collection<?> idList) {
-        Assert.notEmpty(idList,"WxAccount不得为空");
-        // 更新wxMpService配置
-        log.info("同步移除公众号配置");
-        idList.forEach(id-> wxMpService.removeConfigStorage((String) id));
-        return SqlHelper.retBool(this.baseMapper.deleteBatchIds(idList));
     }
 
     /**

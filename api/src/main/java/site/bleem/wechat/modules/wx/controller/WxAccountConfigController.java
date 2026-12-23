@@ -52,7 +52,7 @@ public class WxAccountConfigController extends AbstractController {
     @RequiresPermissions("wx:wxaccount:info")
     public R info(@PathVariable String appid) {
         wxAccountAccessService.assertAccessible(getUserId(), appid);
-        WxAccount account = wxAccountService.getById(appid);
+        WxAccount account = wxAccountService.getByAppid(appid);
         if (account == null) {
             throw new RRException("公众号不存在", 404);
         }
@@ -65,7 +65,7 @@ public class WxAccountConfigController extends AbstractController {
         validateForm(form);
 
         String appid = form.getAppid().trim();
-        WxAccount account = wxAccountService.getById(appid);
+        WxAccount account = wxAccountService.getByAppid(appid);
         boolean creating = account == null;
         if (creating) {
             account = new WxAccount();
@@ -123,7 +123,7 @@ public class WxAccountConfigController extends AbstractController {
     @RequiresPermissions("wx:wxaccount:save")
     public R notifySecret(@PathVariable String appid) {
         wxAccountAccessService.assertAccessible(getUserId(), appid);
-        WxAccount account = wxAccountService.getById(appid);
+        WxAccount account = wxAccountService.getByAppid(appid);
         if (account == null) {
             throw new RRException("公众号不存在", 404);
         }
@@ -137,7 +137,7 @@ public class WxAccountConfigController extends AbstractController {
     @RequiresPermissions("wx:wxaccount:save")
     public R regenerateNotifySecret(@PathVariable String appid) {
         wxAccountAccessService.assertAccessible(getUserId(), appid);
-        if (wxAccountService.getById(appid) == null) {
+        if (wxAccountService.getByAppid(appid) == null) {
             throw new RRException("公众号不存在", 404);
         }
         return R.ok().put(Collections.singletonMap("notifySecret",
