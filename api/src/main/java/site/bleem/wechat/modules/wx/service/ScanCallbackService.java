@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -78,7 +79,16 @@ public class ScanCallbackService {
         void grant(String userId, String clientCode);
 
         void sendText(Callback cb, String content);
+
+        /** 给扫码人签发小程序关联凭据，见 {@link MiniLinkTokenCodec}。null 表示不带 */
+        default String linkToken(String userId) {
+            return null;
+        }
     }
+
+    /** reply 里指向门户「换码后返回」入口的小程序路径，引号内的整段 */
+    private static final Pattern PORTAL_ENTRY_PATH =
+        Pattern.compile("(data-miniprogram-path=\")(/?pages/clientEntry/clientEntry\\?[^\"]*)(\")");
 
     /** 一次扫码对应的回调 */
     static class Callback {
@@ -96,11 +106,17 @@ public class ScanCallbackService {
 
     @Autowired
     public ScanCallbackService(SysClientUserAuthService authService, WxMpService wxMpService,
-                               WxMsgService wxMsgService, WxAccountService wxAccountService) {
+                               WxMsgService wxMsgService, WxAccountService wxAccountService,
+                               MiniLinkTokenCodec linkTokenCodec) {
         this(new Actions() {
             @Override
             public void grant(String userId, String clientCode) {
                 authService.grant(userId, clientCode);
+            }
+
+            @Override
+            public String linkToken(String userId) {
+                return linkTokenCodec.issue(userId);
             }
 
             @Override
@@ -219,6 +235,12 @@ public class ScanCallbackService {
         if (!StringUtils.hasText(reply)) {
             return;
         }
+        // 扫码人可能还没把小程序关联到服务号：给门户入口链接带上关联凭据，点进去登录时补上
+        try {
+            reply = appendLinkToken(reply, actions.linkToken(cb.userId));
+        } catch (Exception e) {
+            log.warn("[扫码回调] 签发关联凭据失败，消息照发不带 linkToken userId={}", cb.userId, e);
+        }
         if (reply.getBytes(StandardCharsets.UTF_8).length > MAX_REPLY_BYTES) {
             // 契约约定 ≤ 2048 字节，超了微信会拒，照发并留日志方便对方排查
             log.warn("[扫码回调] reply 超过 {} 字节 userId={}", MAX_REPLY_BYTES, cb.userId);
@@ -317,6 +339,25 @@ public class ScanCallbackService {
     }
 
     // ---------------- 契约相关的纯函数，单测直接测 ----------------
+
+    /**
+     * 给 reply 里每个指向门户 pages/clientEntry 的 data-miniprogram-path 追加 {@code &linkToken=}。
+     * 其他小程序路径、已经带了 linkToken 的不动；token 为空原样返回。
+     */
+    static String appendLinkToken(String reply, String token) {
+        if (reply == null || !StringUtils.hasText(token)) {
+            return reply;
+        }
+        Matcher m = PORTAL_ENTRY_PATH.matcher(reply);
+        StringBuffer out = new StringBuffer(reply.length() + 96);
+        while (m.find()) {
+            String path = m.group(2);
+            String replaced = path.contains("linkToken=") ? path : path + "&linkToken=" + token;
+            m.appendReplacement(out, Matcher.quoteReplacement(m.group(1) + replaced + m.group(3)));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
 
     /** 回调请求体：字段顺序固定，空昵称/头像给空串，无空格无换行 */
     static byte[] buildBody(String event, String token, String userId, String nickname, String headimgurl,

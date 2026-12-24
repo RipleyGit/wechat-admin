@@ -36,14 +36,16 @@ public class WxMiniUserController {
     /**
      * 登录。
      *
-     * 未关联服务号：返回 serviceLinked=false，前端拦去关联引导页，不建任何档。
+     * 未关联服务号：返回 serviceLinked=false、appCodes 为空，不建任何档。
      * 已关联：返回资料 + appCodes + defaultCode + needProfile。
      * 带 defaultCode 时（启动链接 ?defaultCode=）顺带自助开通并设为默认。
+     * 带 linkToken 时（服务号消息进门户）先按凭据补关联，见 MiniLinkTokenCodec。
      */
     @PostMapping("/login")
-    @ApiOperation(value = "小程序登录", notes = "只接受 code")
+    @ApiOperation(value = "小程序登录", notes = "只接受 code；可选 defaultCode、linkToken")
     public R login(@RequestBody WxMiniUserLoginForm form) {
-        return R.ok().put(wxMiniAuthService.login(form.getMiniAppid(), form.getCode(), form.getDefaultCode()));
+        return R.ok().put(wxMiniAuthService.login(
+                form.getMiniAppid(), form.getCode(), form.getDefaultCode(), form.getLinkToken()));
     }
 
     /**

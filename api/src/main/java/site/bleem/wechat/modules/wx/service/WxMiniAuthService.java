@@ -25,10 +25,18 @@ public interface WxMiniAuthService {
     /**
      * 小程序登录。
      *
+     * 这个小程序 openid 还没关联、又带了有效的 linkToken（服务号消息带进来的，见
+     * {@link MiniLinkTokenCodec}）时，先把 openid 写进凭据指向的 wx_user 再登录。
+     * 凭据无效、过期、冲突都只记日志，按未关联返回，不报错。
+     *
      * @return 给小程序的视图（见 docs）。未关联服务号时只含 serviceLinked=false
      *         和 mini 身份；已关联则带资料、appCodes、defaultCode、needProfile
      */
-    Map<String, Object> login(String miniAppid, String code, String defaultCode);
+    Map<String, Object> login(String miniAppid, String code, String defaultCode, String linkToken);
+
+    default Map<String, Object> login(String miniAppid, String code, String defaultCode) {
+        return login(miniAppid, code, defaultCode, null);
+    }
 
     /**
      * 完善资料，写入 wx_user。cancelled=true 时只把 profile_filled 置 1。

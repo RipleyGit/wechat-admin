@@ -221,6 +221,47 @@ class ScanCallbackServiceTest {
     }
 
     @Test
+    void code200ReplyCarriesLinkToken() throws Exception {
+        AtomicInteger hits = new AtomicInteger();
+        List<String> bad = new CopyOnWriteArrayList<>();
+        String reply = "✅ 已绑定<a href=\"#\" data-miniprogram-appid=\"wx62c3973df7065a2b\" "
+            + "data-miniprogram-path=\"pages/clientEntry/clientEntry?client=app_pco&redirect=%2Fpackages%2Fpco\">进入小程序</a>";
+        String url = startServer(200, new JSONObject(true).fluentPut("code", 200)
+            .fluentPut("data", new JSONObject(true).fluentPut("reply", reply).fluentPut("grantClientCode", "app_pco"))
+            .toJSONString(), hits, bad);
+        FakeActions actions = new FakeActions() {
+            @Override
+            public String linkToken(String userId) {
+                return userId + ".1767830400.sig";
+            }
+        };
+        ScanCallbackService service = new ScanCallbackService(actions, new long[]{50, 50, 50});
+
+        dispatch(service, url);
+
+        assertTrue(actions.sent.await(5, TimeUnit.SECONDS));
+        assertEquals(reply.replace("%2Fpco\"", "%2Fpco&linkToken=3f9a1c0e7b2d4a6c8e.1767830400.sig\""),
+            actions.texts.get(0));
+        service.shutdown();
+    }
+
+    @Test
+    void appendLinkTokenOnlyTouchesPortalEntry() {
+        String entry = "data-miniprogram-path=\"pages/clientEntry/clientEntry?client=app_pco&redirect=x\"";
+        String other = "data-miniprogram-path=\"packages/pco/pages/launch/launch?a=1\"";
+        String reply = "<a " + entry + ">一</a> <a " + other + ">二</a> <a " + entry + ">三</a>";
+
+        String out = ScanCallbackService.appendLinkToken(reply, "T.1.s");
+
+        String entryWithToken = entry.replace("redirect=x\"", "redirect=x&linkToken=T.1.s\"");
+        assertEquals("<a " + entryWithToken + ">一</a> <a " + other + ">二</a> <a " + entryWithToken + ">三</a>", out);
+        // 已经带了的不重复追加；没有 token、没有链接都原样
+        assertEquals(out, ScanCallbackService.appendLinkToken(out, "T.1.s"));
+        assertEquals(reply, ScanCallbackService.appendLinkToken(reply, null));
+        assertEquals("纯文本 $1 \\", ScanCallbackService.appendLinkToken("纯文本 $1 \\", "T.1.s"));
+    }
+
+    @Test
     void code401AndHttp4xxNoRetryNoMessage() throws Exception {
         for (String[] c : new String[][]{{"200", "{\"code\":401,\"msg\":\"bad signature\"}"}, {"404", "nope"}}) {
             AtomicInteger hits = new AtomicInteger();

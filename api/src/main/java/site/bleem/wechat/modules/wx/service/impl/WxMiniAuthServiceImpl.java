@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -18,6 +19,7 @@ import site.bleem.wechat.modules.wx.entity.WxAccount;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.ClientTokenSigner;
 import site.bleem.wechat.modules.wx.service.MediaStoreService;
+import site.bleem.wechat.modules.wx.service.MiniLinkTokenCodec;
 import site.bleem.wechat.modules.wx.service.SysClientUserAuthService;
 import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxMiniAuthService;
@@ -27,9 +29,11 @@ import javax.annotation.PostConstruct;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 见 {@link WxMiniAuthService}。
@@ -50,6 +54,7 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
     private final MediaStoreService mediaStoreService;
     private final MinioProperties minioProperties;
     private final WxHttpProxyProperties httpProxy;
+    private final MiniLinkTokenCodec linkTokenCodec;
 
     /** 头像在对象存储里的顶层目录 */
     private static final String AVATAR_DIR = "avatar";
@@ -113,11 +118,16 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
     }
 
     @Override
-    public Map<String, Object> login(String miniAppid, String code, String defaultCode) {
+    public Map<String, Object> login(String miniAppid, String code, String defaultCode, String linkToken) {
         String miniOpenid = code2Openid(miniAppid, code);
         WxUser fan = findLinkedFan(miniAppid, miniOpenid);
 
-        // 未关联服务号：不建档，让前端去引导页
+        // 还没关联、但服务号消息带来了关联凭据：先补上关联
+        if (fan == null && StringUtils.hasText(linkToken)) {
+            fan = linkByToken(miniAppid, miniOpenid, linkToken);
+        }
+
+        // 未关联服务号：不建档，appCodes 为空
         if (fan == null) {
             return notLinkedView(miniAppid, miniOpenid);
         }
@@ -247,7 +257,65 @@ public class WxMiniAuthServiceImpl implements WxMiniAuthService {
         return tokenSigner.issue(clientCode, fan.getUserId(), miniOpenid, miniAppid, extra);
     }
 
-    /** 未关联视图：只告诉前端去关联，不下发其他信息 */
+    /**
+     * 按 linkToken 把小程序 openid 写进凭据指向的 wx_user。调用方已确认这个 openid 还没关联。
+     *
+     * 和 MiniLinkService.link 同样的一对一规则：那一行已关联了别的小程序 openid，或者
+     * uk_mini_openid 撞上（并发下这个 openid 刚被写到别的行），都拒绝。不要求粉丝仍在关注：
+     * 凭据是 wechat-admin 自己签给这个粉丝的，身份已经确定。
+     *
+     * @return 关联后的粉丝；凭据无效或冲突返回 null（只记日志）
+     */
+    private WxUser linkByToken(String miniAppid, String miniOpenid, String linkToken) {
+        String userId = linkTokenCodec.verify(linkToken);
+        if (userId == null) {
+            log.info("[小程序关联凭据] 无效或已过期，忽略 miniOpenid={}", miniOpenid);
+            return null;
+        }
+        WxUser target = wxUserService.getById(userId);
+        WxAccount account = wxAccountService.getByMiniAppid(miniAppid);
+        if (target == null || account == null || !Objects.equals(account.getAccountId(), target.getAccountId())) {
+            log.warn("[小程序关联凭据] 粉丝不存在或不属于小程序 {} 的服务号 userId={}", miniAppid, userId);
+            return null;
+        }
+        if (StringUtils.hasText(target.getMiniOpenid())) {
+            log.warn("[小程序关联凭据] 冲突：粉丝 {} 已关联小程序 openid {}，本次 {}",
+                    userId, target.getMiniOpenid(), miniOpenid);
+            return null;
+        }
+
+        Date now = new Date();
+        boolean ok;
+        try {
+            ok = wxUserService.update(new UpdateWrapper<WxUser>()
+                    .eq("user_id", userId)
+                    .isNull("mini_openid")
+                    .set("mini_appid", miniAppid)
+                    .set("mini_openid", miniOpenid)
+                    .set("mini_link_time", now));
+        } catch (DuplicateKeyException e) {
+            log.warn("[小程序关联凭据] 冲突：小程序 openid {} 已关联别的粉丝", miniOpenid);
+            return null;
+        }
+        if (!ok) {
+            // 并发下另一个请求先写了这一行
+            log.warn("[小程序关联凭据] 写库未生效 userId={} miniOpenid={}", userId, miniOpenid);
+            return findLinkedFan(miniAppid, miniOpenid);
+        }
+        log.info("[小程序关联凭据] 完成 miniOpenid={} → userId={}", miniOpenid, userId);
+        try {
+            // 迁移时还没关联的人，按小程序 openid 记的旧授权在这里改挂过来（同 MiniLinkService.link）
+            authService.adoptMiniOpenidRows(miniOpenid, userId);
+        } catch (Exception e) {
+            log.error("[小程序关联凭据] 旧授权改挂失败 miniOpenid={} userId={}", miniOpenid, userId, e);
+        }
+        target.setMiniAppid(miniAppid);
+        target.setMiniOpenid(miniOpenid);
+        target.setMiniLinkTime(now);
+        return target;
+    }
+
+    /** 未关联视图：appCodes 为空，不下发其他信息 */
     private Map<String, Object> notLinkedView(String miniAppid, String miniOpenid) {
         WxAccount account = wxAccountService.getByMiniAppid(miniAppid);
         Map<String, Object> view = new LinkedHashMap<>(6);

@@ -22,6 +22,12 @@ public class WxMiniUserLoginForm {
      */
     private String defaultCode;
 
+    /**
+     * 可选。服务号消息带进门户的关联凭据（{@code MiniLinkTokenCodec}），只在 /login 生效：
+     * 验签通过就把本次的小程序 openid 写进凭据指向的 wx_user。门户不解析，原样上报。
+     */
+    private String linkToken;
+
     /** 签发子应用授权码（/clientToken）时的目标应用 code */
     private String clientCode;
 }

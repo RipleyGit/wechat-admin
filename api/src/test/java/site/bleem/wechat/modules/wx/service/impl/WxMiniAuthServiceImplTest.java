@@ -8,6 +8,7 @@ import site.bleem.wechat.modules.wx.entity.SysClientUserAuth;
 import site.bleem.wechat.modules.wx.entity.WxUser;
 import site.bleem.wechat.modules.wx.service.ClientTokenSigner;
 import site.bleem.wechat.modules.wx.service.MediaStoreService;
+import site.bleem.wechat.modules.wx.service.MiniLinkTokenCodec;
 import site.bleem.wechat.modules.wx.service.SysClientUserAuthService;
 import site.bleem.wechat.modules.wx.service.WxAccountService;
 import site.bleem.wechat.modules.wx.service.WxUserService;
@@ -60,7 +61,7 @@ class WxMiniAuthServiceImplTest {
         WxMiniAuthServiceImpl service = Mockito.spy(new WxMiniAuthServiceImpl(
             wxUserService, Mockito.mock(WxAccountService.class), authService,
             Mockito.mock(ClientTokenSigner.class), Mockito.mock(MediaStoreService.class),
-            new MinioProperties(), new WxHttpProxyProperties()));
+            new MinioProperties(), new WxHttpProxyProperties(), new MiniLinkTokenCodec("")));
         doReturn(MINI_OPENID).when(service).code2Openid(eq(MINI_APPID), anyString());
 
         // 1. 扫码回调开通：这时还没有小程序 openid，只有粉丝 user_id

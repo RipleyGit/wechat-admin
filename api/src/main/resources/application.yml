@@ -112,6 +112,12 @@ wx:
     link-base-url: ${WX_MINI_LINK_BASE_URL:https://wechat.bleem.site/wx}
     # 扫码关联后回流小程序卡片的封面图（服务号永久素材 media_id）。留空则改发一段文字
     link-card-thumb-media-id: ${WX_MINI_LINK_CARD_THUMB_MEDIA_ID:}
+    # 小程序关联凭据（MiniLinkTokenCodec）的 HMAC 密钥，≥ 32 字符，不入仓库。
+    # 扫码绑定回调给扫码人发的消息里，门户入口链接会带上签名过的 user_id（linkToken），
+    # 门户登录时交回来，把小程序 openid 写进这个粉丝的 wx_user（替代已下线的关联引导页）。
+    # 不配则消息不带 linkToken：没关联过的人点消息进门户会显示「暂未开通」。
+    # 生成：openssl rand -base64 48
+    link-token-secret: ${WX_MINI_LINK_TOKEN_SECRET:}
   # 子应用登录授权码（ClientTokenSigner）。
   # 签名私钥，EC P-256 的 JWK(JSON)，含私钥参数 d 与 kid。不配则签发接口不可用、
   # JWKS 为空。生成办法见 docs/子应用对接门户登录授权码指南.md。私钥不入仓库。
