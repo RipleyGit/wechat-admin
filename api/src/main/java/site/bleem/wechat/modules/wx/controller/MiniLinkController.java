@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
  * 小程序 web-view 里打开的服务号网页授权页。
  *
  * 不另外部署 H5：start 直接 302 到微信授权，callback 处理完返回一段很小的 HTML，
- * 用 wx.miniProgram.navigateBack 回到小程序引导页，引导页再查 ticket 状态。
+ * 用 wx.miniProgram.navigateBack 回到小程序，小程序再查 ticket 状态。
+ * 门户只用 scope=base 静默授权（pages/link/webview），见 portal-wechat-app 的 utils/miniUser.ts。
  *
  * 前提：wechat.bleem.site 同时配成服务号「网页授权域名」和小程序「业务域名」。
  * 路径在 /wx/** 下，Shiro 匿名。
@@ -93,26 +94,29 @@ public class MiniLinkController {
 
     /**
      * 结果页。error 给「重试」（重新走一次授权，code 只能用一次）；
-     * 其余状态都自动回小程序，由引导页按 linkStatus 决定显示什么。
+     * 其余状态都自动回小程序，由小程序按 linkStatus 决定怎么继续。
+     * <p>
+     * 小程序门户现在只做静默关联（不引导关注），所以文案和标题都不提「关注 / 关联服务号」，
+     * 没关注、冲突、过期一律只显示「正在返回」。web-view 的导航栏会显示这里的 title。
      */
     private void writeHtml(HttpServletResponse response, String status, String ticket) throws IOException {
         boolean error = MiniLinkService.STATUS_ERROR.equals(status);
         String message;
         switch (status) {
-            case MiniLinkService.STATUS_LINKED: message = "关联成功，正在返回…"; break;
-            case MiniLinkService.STATUS_NEED_FOLLOW: message = "还没有关注服务号，正在返回…"; break;
-            case MiniLinkService.STATUS_CONFLICT: message = "该微信号已关联其他用户，正在返回…"; break;
-            case MiniLinkService.STATUS_EXPIRED: message = "关联凭证已过期，正在返回…"; break;
+            case MiniLinkService.STATUS_LINKED: message = "登录成功，正在返回…"; break;
+            case MiniLinkService.STATUS_NEED_FOLLOW:
+            case MiniLinkService.STATUS_CONFLICT:
+            case MiniLinkService.STATUS_EXPIRED: message = "正在返回…"; break;
             default: message = "授权失败，请重试"; break;
         }
-        // ticket 已经过正则校验，只含 [0-9a-f]，可以直接拼进 HTML
+        // ticket 已经过正则校验，只含 [0-9a-f]，可以直接拼进 HTML。重试也走静默授权，不弹框
         String retry = error && ticket != null
-            ? "<button onclick=\"location.replace('start?ticket=" + ticket + "')\">重试</button>"
+            ? "<button onclick=\"location.replace('start?ticket=" + ticket + "&amp;scope=base')\">重试</button>"
             : "";
 
         String html = "<!doctype html><html><head><meta charset=\"utf-8\">"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            + "<title>关联服务号</title>"
+            + "<title>正在登录</title>"
             + "<style>body{margin:0;display:flex;flex-direction:column;align-items:center;"
             + "justify-content:center;height:100vh;font:15px -apple-system,sans-serif;color:#3f3f46;"
             + "background:#f8f9fa}button{margin-top:16px;padding:8px 28px;font-size:15px;"
