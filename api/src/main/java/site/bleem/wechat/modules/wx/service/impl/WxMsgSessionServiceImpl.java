@@ -48,21 +48,24 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
 
     @Override
     public void onMsgSaved(WxMsg msg) {
-        // account_id/user_id 由 WxMsgServiceImpl.addWxMsgSync 入库前补齐；补不齐时仍按 appid/openid 写，
-        // 迁移脚本的回填会补上
-        if (msg == null || !StringUtils.hasText(msg.getAppid()) || !StringUtils.hasText(msg.getOpenid())) {
+        // account_id/user_id 由 WxMsgServiceImpl.addWxMsgSync 入库前补齐。唯一键是 (account_id, user_id)，
+        // 任一为空时 MySQL 不判重，会插出重复会话，所以补不齐就不写（公众号或粉丝在本地不存在）
+        if (msg == null || !StringUtils.hasText(msg.getAccountId()) || !StringUtils.hasText(msg.getUserId())) {
+            if (msg != null) {
+                log.warn("会话状态跳过：缺 account_id/user_id, appid={}, openid={}", msg.getAppid(), msg.getOpenid());
+            }
             return;
         }
         try {
             // 只有真正的互动才重置 48h 窗口，见 WINDOW_RESET_EVENTS
             if (msg.getInOut() == WxMsg.WxMsgInOut.IN && resetsWindow(msg)) {
-                this.baseMapper.upsertLastInTime(msg.getAppid(), msg.getAccountId(),
+                this.baseMapper.upsertLastInTime(msg.getAccountId(),
                         msg.getOpenid(), msg.getUserId(), msg.getCreateTime());
             }
             // 噪音类型不进会话列表：只有 event 的粉丝不该出现，
             // transfer_customer_service 也不该覆盖粉丝真实消息的摘要
             if (!HIDDEN_MSG_TYPES.contains(msg.getMsgType())) {
-                this.baseMapper.upsertLastMsg(msg.getAppid(), msg.getAccountId(),
+                this.baseMapper.upsertLastMsg(msg.getAccountId(),
                         msg.getOpenid(), msg.getUserId(), msg.getCreateTime(), buildSummary(msg));
             }
         } catch (Exception e) {
@@ -100,7 +103,7 @@ public class WxMsgSessionServiceImpl extends ServiceImpl<WxMsgSessionMapper, WxM
 
     @Override
     public void markRead(site.bleem.wechat.modules.wx.entity.WxUser fan, Long operatorId, Long lastReadMsgId) {
-        wxMsgReadMapper.upsertLastReadMsgId(fan.getAppid(), fan.getAccountId(),
+        wxMsgReadMapper.upsertLastReadMsgId(fan.getAccountId(),
                 fan.getOpenid(), fan.getUserId(), operatorId, lastReadMsgId);
     }
 

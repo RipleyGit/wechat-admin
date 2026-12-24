@@ -31,6 +31,11 @@ public class MsgReplyRule implements Serializable {
     public static final String TRIGGER_WINDOW_CLOSING = "window_closing";
     @TableId(type = IdType.AUTO)
     private Long ruleId;
+    /**
+     * 只在内存里带着（微信推送、调微信接口时用），不再读写库里的 appid 列：
+     * 归属一律看 accountId，要 appid 用 WxAccountService.appidOf(accountId)
+     */
+    @TableField(exist = false)
     private String appid;
     /** 所属公众号 wx_account.account_id。业务查询按它筛选，appid 只用于调微信接口 */
     private String accountId;

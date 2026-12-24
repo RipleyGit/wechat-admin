@@ -63,12 +63,12 @@
 
     <!-- 摘要更新带时间守卫：addWxMsg 是 @Async 的，两条消息可能乱序落库，
          迟到的旧消息不能把摘要盖回去。
-         appid/openid 与 account_id/user_id 同时写；旧行（迁移前写入、id 列为空）在这里补上。
+         openid 与 account_id/user_id 同时写（appid 列已停写，归属看 account_id）。
          注意赋值顺序：last_msg_summary 必须在 last_msg_time 之前，
          MySQL 从左到右求值，反了的话守卫条件读到的已经是新时间。 -->
     <insert id="upsertLastMsg">
-        INSERT INTO wx_msg_session (appid, account_id, openid, user_id, last_msg_time, last_msg_summary, has_real_msg)
-        VALUES (#{appid}, #{accountId}, #{openid}, #{userId}, #{msgTime}, #{summary}, 1)
+        INSERT INTO wx_msg_session (account_id, openid, user_id, last_msg_time, last_msg_summary, has_real_msg)
+        VALUES (#{accountId}, #{openid}, #{userId}, #{msgTime}, #{summary}, 1)
         ON DUPLICATE KEY UPDATE
             account_id       = IFNULL(account_id, VALUES(account_id)),
             user_id          = IFNULL(user_id, VALUES(user_id)),
@@ -81,8 +81,8 @@
 
     <!-- 入站时间单调递增。has_real_msg 不动：只点了菜单的粉丝不该出现在会话列表里 -->
     <insert id="upsertLastInTime">
-        INSERT INTO wx_msg_session (appid, account_id, openid, user_id, last_in_time)
-        VALUES (#{appid}, #{accountId}, #{openid}, #{userId}, #{inTime})
+        INSERT INTO wx_msg_session (account_id, openid, user_id, last_in_time)
+        VALUES (#{accountId}, #{openid}, #{userId}, #{inTime})
         ON DUPLICATE KEY UPDATE
             account_id   = IFNULL(account_id, VALUES(account_id)),
             user_id      = IFNULL(user_id, VALUES(user_id)),

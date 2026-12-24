@@ -21,7 +21,7 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
     /**
      * 会话列表，带昵称头像和当前运营的未读数
      *
-     * @param appid  公众号
+     * @param accountId 公众号
      * @param userId 当前运营账号，决定未读数
      * @param offset 偏移
      * @param limit  条数
@@ -48,8 +48,7 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
      * addWxMsg 是 @Async 的，多条消息可能乱序落库，所以带时间守卫：
      * 只在传入时间不早于已存值时才覆盖摘要。
      */
-    int upsertLastMsg(@Param("appid") String appid,
-                      @Param("accountId") String accountId,
+    int upsertLastMsg(@Param("accountId") String accountId,
                       @Param("openid") String openid,
                       @Param("userId") String userId,
                       @Param("msgTime") Date msgTime,
@@ -58,8 +57,7 @@ public interface WxMsgSessionMapper extends BaseMapper<WxMsgSession> {
     /**
      * 更新最后一次入站交互时间（含 event，48h 窗口依据）
      */
-    int upsertLastInTime(@Param("appid") String appid,
-                         @Param("accountId") String accountId,
+    int upsertLastInTime(@Param("accountId") String accountId,
                          @Param("openid") String openid,
                          @Param("userId") String userId,
                          @Param("inTime") Date inTime);

@@ -141,7 +141,6 @@ public class WxUserServiceImpl extends ServiceImpl<WxUserMapper, WxUser> impleme
             return;
         }
         UpdateWrapper<WxUser> update = new UpdateWrapper<WxUser>().eq("openid", user.getOpenid());
-        if (StringUtils.hasText(user.getAppid())) update.set("appid", user.getAppid());
         if (StringUtils.hasText(user.getAccountId())) update.set("account_id", user.getAccountId());
         if (StringUtils.hasText(user.getNickname())) update.set("nickname", user.getNickname());
         if (user.getSex() != null) update.set("sex", user.getSex());

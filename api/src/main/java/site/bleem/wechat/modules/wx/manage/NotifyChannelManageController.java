@@ -142,7 +142,6 @@ public class NotifyChannelManageController {
             return R.error("通道不存在");
         }
         channel.setAccountId(accountId);
-        channel.setAppid(exists.getAppid());
         // code 是网关地址的一部分，改了等于换地址，调用方那边会静默失败，不给改
         channel.setCode(exists.getCode());
         // 没传的字段沿用库里的值，不能拿新建时的默认值去填：

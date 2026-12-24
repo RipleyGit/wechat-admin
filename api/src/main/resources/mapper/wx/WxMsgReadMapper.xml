@@ -5,8 +5,8 @@
     <!-- GREATEST 保证水位线只增不减：并发的两个标记已读乱序到达时，
          小的那个不能把已读位点拉回去，否则红点会复活 -->
     <insert id="upsertLastReadMsgId">
-        INSERT INTO wx_msg_read (appid, account_id, openid, fan_user_id, user_id, last_read_msg_id)
-        VALUES (#{appid}, #{accountId}, #{openid}, #{fanUserId}, #{userId}, #{lastReadMsgId})
+        INSERT INTO wx_msg_read (account_id, openid, fan_user_id, user_id, last_read_msg_id)
+        VALUES (#{accountId}, #{openid}, #{fanUserId}, #{userId}, #{lastReadMsgId})
         ON DUPLICATE KEY UPDATE
             account_id       = IFNULL(account_id, VALUES(account_id)),
             fan_user_id      = IFNULL(fan_user_id, VALUES(fan_user_id)),

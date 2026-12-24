@@ -87,7 +87,8 @@ public class NotifyServiceImpl extends ServiceImpl<NotifyChannelMapper, NotifyCh
     @Override
     public NotifyLog dispatch(NotifyChannel channel, JSONObject vars, String source) {
         NotifyLog notifyLog = new NotifyLog();
-        notifyLog.setAppid(channel.getAppid());
+        // wx_notify_log 是日志表，继续写 appid 方便排查；通道本身不再存 appid
+        notifyLog.setAppid(wxAccountService.appidOf(channel.getAccountId()));
         notifyLog.setAccountId(channel.getAccountId());
         notifyLog.setChannelId(channel.getId());
         notifyLog.setChannelCode(channel.getCode());

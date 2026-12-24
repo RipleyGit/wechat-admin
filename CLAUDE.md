@@ -105,7 +105,10 @@ mvn compile -DskipTests
   `appid` / `openid` 只是唯一键。**按 appid / openid 查别用 `getById`**，
   用 `WxAccountService.getByAppid`、`WxUserService.getByOpenid` / `listByOpenids`
 - 业务表挂公众号/粉丝时带 `account_id` / `user_id`，**筛选、关联一律走这两列**；
-  `appid` / `openid` 同时写（调微信接口、看日志用）。微信推送进来只有 appid/openid，
+  `openid` 同时写（调微信接口要用）。`appid` 只有日志类表（`wx_msg`、`wx_template_msg_log`、
+  `wx_notify_log`、`wx_push_batch`）还写；配置类表的实体 `appid` 是 `@TableField(exist = false)`，
+  库里列已停写（可空、存量是旧值），**要 appid 用 `WxAccountService.appidOf(accountId)`，
+  别读行上的 appid**。新表不要再加 appid 列。微信推送进来只有 appid/openid，
   在入口用 `WxAccountService.accountIdOf`、`WxUserService.ensureUserId` 换
   （`wx_msg` 统一在 `WxMsgServiceImpl.addWxMsgSync` 补齐）。
   例外：`wx_msg_read.user_id` 是运营，粉丝列叫 `fan_user_id`

@@ -83,7 +83,7 @@ public class MqttSubscriptionServiceImpl extends ServiceImpl<MqttSubscriptionMap
             Map<String, Object> m = new LinkedHashMap<>(12);
             m.put("id", r.getId());
             m.put("accountId", r.getAccountId());
-            m.put("appid", r.getAppid());
+            m.put("appid", wxAccountService.appidOf(r.getAccountId()));
             m.put("topic", r.getTopic());
             m.put("qos", r.getQos());
             m.put("alias", r.getAlias());

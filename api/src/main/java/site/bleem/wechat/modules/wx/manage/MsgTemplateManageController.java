@@ -112,7 +112,6 @@ public class MsgTemplateManageController {
             return R.error("模板不存在");
         }
         msgTemplate.setAccountId(existing.getAccountId());
-        msgTemplate.setAppid(existing.getAppid());
         msgTemplateService.updateById(msgTemplate);
 
         return R.ok();
