@@ -44,10 +44,18 @@ public interface SysClientUserAuthService extends IService<SysClientUserAuth> {
     void claimDefault(String wxUserId, String clientCode);
 
     /**
-     * 业务方开通（扫码绑定回调 grantClientCode）：没有就新建（非默认），已停用的重新启用，
+     * 业务方开通（扫码绑定回调 grantClientCode）：没有就新建，已停用的重新启用，
      * 已启用的不变。不要求已关联小程序。
+     *
+     * @param asDefault 回调响应的 grantAsDefault。只对新建的行生效：设为默认并清掉该用户
+     *                  其他行的默认标记（同一事务）。已有的行不改默认，用户或管理员设过的默认应用不被覆盖
      */
-    void grant(String wxUserId, String clientCode);
+    void grant(String wxUserId, String clientCode, boolean asDefault);
+
+    /** 开通但不设默认，见 {@link #grant(String, String, boolean)} */
+    default void grant(String wxUserId, String clientCode) {
+        grant(wxUserId, clientCode, false);
+    }
 
     /**
      * 把迁移前按小程序 openid 记的授权行改挂到粉丝 user_id 上。

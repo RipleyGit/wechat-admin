@@ -184,7 +184,7 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void grant(String wxUserId, String clientCode) {
+    public void grant(String wxUserId, String clientCode, boolean asDefault) {
         if (!StringUtils.hasText(wxUserId) || !StringUtils.hasText(clientCode)) {
             throw new RRException("userId 与 clientCode 不能为空");
         }
@@ -193,8 +193,14 @@ public class SysClientUserAuthServiceImpl extends ServiceImpl<SysClientUserAuthM
                 .eq("user_id", wxUserId)
                 .eq("client_code", clientCode), false);
         if (existing == null) {
-            this.save(new SysClientUserAuth(wxUserId, clientCode));
-            logger.info("[用户应用授权] 开通 userId={} clientCode={}", wxUserId, clientCode);
+            if (asDefault) {
+                // 至多一条默认：先清掉其他行，再插入这一行
+                clearDefault(wxUserId);
+            }
+            SysClientUserAuth auth = new SysClientUserAuth(wxUserId, clientCode);
+            auth.setIsDefault(asDefault);
+            this.save(auth);
+            logger.info("[用户应用授权] 开通 userId={} clientCode={} default={}", wxUserId, clientCode, asDefault);
         } else if (!Integer.valueOf(1).equals(existing.getStatus())) {
             this.update(new UpdateWrapper<SysClientUserAuth>().eq("id", existing.getId()).set("status", 1));
             logger.info("[用户应用授权] 重新启用 userId={} clientCode={}", wxUserId, clientCode);

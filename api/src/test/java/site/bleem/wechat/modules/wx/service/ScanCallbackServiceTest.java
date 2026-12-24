@@ -134,9 +134,12 @@ class ScanCallbackServiceTest {
         final List<String> texts = new CopyOnWriteArrayList<>();
         final CountDownLatch sent = new CountDownLatch(1);
 
+        final List<Boolean> grantDefaults = new CopyOnWriteArrayList<>();
+
         @Override
-        public void grant(String userId, String clientCode) {
+        public void grant(String userId, String clientCode, boolean asDefault) {
             grants.add(userId + ":" + clientCode);
+            grantDefaults.add(asDefault);
         }
 
         @Override
@@ -215,6 +218,7 @@ class ScanCallbackServiceTest {
         assertEquals(1, hits.get());
         assertEquals(1, actions.grants.size());
         assertEquals("3f9a1c0e7b2d4a6c8e:app_pco", actions.grants.get(0));
+        assertEquals(false, actions.grantDefaults.get(0), "没带 grantAsDefault 不设默认");
         assertEquals(reply, actions.texts.get(0), "reply 原样发送");
         assertTrue(bad.isEmpty());
         service.shutdown();
@@ -243,6 +247,27 @@ class ScanCallbackServiceTest {
         assertEquals(reply.replace("%2Fpco\"", "%2Fpco&linkToken=3f9a1c0e7b2d4a6c8e.1767830400.sig\""),
             actions.texts.get(0));
         service.shutdown();
+    }
+
+    @Test
+    void grantAsDefaultOnlyWhenJsonTrue() throws Exception {
+        Object[][] cases = {{true, true}, {"true", false}, {1, false}, {false, false}};
+        for (Object[] c : cases) {
+            AtomicInteger hits = new AtomicInteger();
+            List<String> bad = new CopyOnWriteArrayList<>();
+            String url = startServer(200, new JSONObject(true).fluentPut("code", 200)
+                .fluentPut("data", new JSONObject(true).fluentPut("reply", "ok")
+                    .fluentPut("grantClientCode", "app_pco").fluentPut("grantAsDefault", c[0]))
+                .toJSONString(), hits, bad);
+            FakeActions actions = new FakeActions();
+            ScanCallbackService service = new ScanCallbackService(actions, new long[]{50, 50, 50});
+
+            dispatch(service, url);
+
+            assertTrue(actions.sent.await(5, TimeUnit.SECONDS));
+            assertEquals(c[1], actions.grantDefaults.get(0), "grantAsDefault=" + c[0]);
+            service.shutdown();
+        }
     }
 
     @Test

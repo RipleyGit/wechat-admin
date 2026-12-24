@@ -46,7 +46,8 @@ import java.util.stream.Collectors;
  *
  * 响应处理：
  * <ul>
- *   <li>业务 code=200：有 grantClientCode 就开通该应用，reply 非空发给扫码人</li>
+ *   <li>业务 code=200：有 grantClientCode 就开通该应用（grantAsDefault=true 且是新开通时设为默认应用），
+ *   reply 非空发给扫码人</li>
  *   <li>业务 code=400：不开通，reply 非空发给扫码人</li>
  *   <li>业务 code=401 / 其他、HTTP 3xx/4xx：不重试，记错误日志</li>
  *   <li>超时（5 秒）/ 网络错误 / HTTP 5xx：按 1s、5s、30s 重试 3 次，全部失败给扫码人发失败提示</li>
@@ -76,7 +77,7 @@ public class ScanCallbackService {
 
     /** 回调结果落地的动作，抽出来是为了单测能替换 */
     interface Actions {
-        void grant(String userId, String clientCode);
+        void grant(String userId, String clientCode, boolean asDefault);
 
         void sendText(Callback cb, String content);
 
@@ -110,8 +111,8 @@ public class ScanCallbackService {
                                MiniLinkTokenCodec linkTokenCodec) {
         this(new Actions() {
             @Override
-            public void grant(String userId, String clientCode) {
-                authService.grant(userId, clientCode);
+            public void grant(String userId, String clientCode, boolean asDefault) {
+                authService.grant(userId, clientCode, asDefault);
             }
 
             @Override
@@ -213,14 +214,17 @@ public class ScanCallbackService {
         String reply = data == null ? null : data.getString("reply");
         if (code != null && code == 200) {
             String grantClientCode = data == null ? null : data.getString("grantClientCode");
+            // 只认 JSON true：别的值（字符串 "true"、1）一律当 false，避免误把别人的默认应用改掉
+            boolean grantAsDefault = data != null && Boolean.TRUE.equals(data.get("grantAsDefault"));
             if (StringUtils.hasText(grantClientCode)) {
                 try {
-                    actions.grant(cb.userId, grantClientCode.trim());
+                    actions.grant(cb.userId, grantClientCode.trim(), grantAsDefault);
                 } catch (Exception e) {
                     log.error("[扫码回调] 开通应用失败 userId={} clientCode={}", cb.userId, grantClientCode, e);
                 }
             }
-            log.info("[扫码回调] 成功 url={} userId={} grant={}", cb.url, cb.userId, grantClientCode);
+            log.info("[扫码回调] 成功 url={} userId={} grant={} asDefault={}",
+                cb.url, cb.userId, grantClientCode, grantAsDefault);
             sendReply(cb, reply);
         } else if (code != null && code == 400) {
             log.info("[扫码回调] 业务方不予处理 url={} userId={}", cb.url, cb.userId);
