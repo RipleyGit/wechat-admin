@@ -129,13 +129,14 @@ public class TemplatePushServiceImpl implements TemplatePushService {
         PushTarget targets = form.getTargets();
         if (targets == null
                 || (CollectionUtils.isEmpty(targets.getOpenids())
+                && CollectionUtils.isEmpty(targets.getUserIds())
                 && CollectionUtils.isEmpty(targets.getPhones())
                 && CollectionUtils.isEmpty(targets.getNicknames())
                 && CollectionUtils.isEmpty(targets.getTagids())
                 && CollectionUtils.isEmpty(targets.getMiniOpenids()))) {
             throw new RRException("至少指定一个推送目标", 400);
         }
-        int requested = size(targets.getOpenids()) + size(targets.getPhones())
+        int requested = size(targets.getOpenids()) + size(targets.getUserIds()) + size(targets.getPhones())
                 + size(targets.getNicknames()) + size(targets.getTagids())
                 + size(targets.getMiniOpenids());
         if (requested > MAX_RECIPIENTS) {
