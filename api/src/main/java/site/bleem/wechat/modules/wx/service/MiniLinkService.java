@@ -41,8 +41,9 @@ import java.util.UUID;
  *     已关注的扫码触发 SCAN，事件里的 FromUser 就是服务号 openid。</li>
  * </ol>
  *
- * 关联成功后两边互写：wx_user.mini_openid ← 小程序 openid，
- * wx_mini_user.service_openid ← 服务号 openid。两边是一对一，任一边已关联了别人就拒绝。
+ * 关联成功后只写 wx_user 一边：mini_appid / mini_openid ← 小程序身份。
+ * 粉丝与小程序 openid 一对一：粉丝已关联别的小程序 openid，或这个小程序 openid
+ * 已在别的粉丝上（uk_mini_openid），都拒绝。
  *
  * 方案见 portal-wechat-app/docs/小程序用户关联服务号粉丝方案.md。
  */

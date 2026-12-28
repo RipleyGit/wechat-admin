@@ -98,7 +98,7 @@ mvn compile -DskipTests
 `INSERT ... SELECT ... WHERE NOT EXISTS`）。生产库自增值和基线不一致，
 种 `sys_menu` 时不要写死 `menu_id`。
 
-新表的约定（参考 `wx_notify_channel`、`wx_mini_user`）：
+新表的约定（参考 `wx_notify_channel`、`sys_client_user_auth`）：
 
 - 自增 `bigint id` 主键 + 业务唯一键，不要用微信标识（openid / appid）当主键
 - `wx_account` 主键是 `account_id`、`wx_user` 主键是 `user_id`（18 位 UUID 短码），
@@ -119,17 +119,23 @@ mvn compile -DskipTests
 - JSON 列用 `longtext ... CHECK (json_valid(...))`，实体侧用 fastjson 的 `JSONArray`
 - `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`，字段带中文 `COMMENT`
 
-## 两套用户表，不要混
+## 门户用户 = 关联了小程序的服务号粉丝
 
-| 表 | 是谁 | 主键 / 唯一键 |
-|----|------|--------------|
-| `wx_user` | **公众号粉丝**。语义全是公众号概念（`subscribe`、`subscribe_time`、`tagid_list`、`subscribe_scene`） | 主键 `user_id`，唯一键 `openid` |
-| `wx_mini_user` | **门户小程序用户**。档案 + 应用可见性（`app_codes` / `default_code`） | 唯一键 `(mini_appid, mini_openid)` |
+门户小程序用户没有单独的表（原来的 `wx_mini_user` 已删），身份、资料、应用授权都挂在粉丝上：
 
-同一个人在小程序下的 openid 与在公众号下的 openid **不是同一个值**。两张表靠
-`unionid`（需小程序与公众号绑在同一个微信开放平台帐号下）或手机号关联，
-见 `WxMiniUserServiceImpl.linkServiceUser()`。所以别试图把小程序用户塞进
-`wx_user`，也别假设两边 openid 能直接对上。
+| 表 | 存什么 | 键 |
+|----|--------|----|
+| `wx_user` | 服务号粉丝（`subscribe`、`tagid_list` 等），关联小程序后多出 `mini_appid` / `mini_openid` / `mini_link_time`，以及门户资料（`nickname`、`phone`、`headimgurl`、`profile_filled`） | 主键 `user_id`，唯一键 `openid`、`uk_mini_openid (mini_appid, mini_openid)` |
+| `sys_client_user_auth` | 谁能用哪个子应用、默认应用 | `user_id` 是 `wx_user.user_id` |
+
+同一个人在小程序下的 openid 与在服务号下的 openid **不是同一个值**，小程序和服务号也没绑同一个
+开放平台，拿不到 unionid。所以关联只能让用户走一次服务号那边：网页授权或扫带参二维码
+（`MiniLinkService`），或者点服务号消息里带签名的 linkToken（`WxMiniAuthServiceImpl.linkByToken`）。
+关联成功只写 `wx_user.mini_appid` / `mini_openid`，一对一。
+
+小程序登录（`WxMiniAuthServiceImpl.login`）用 `code` 换小程序 openid，按
+`(mini_appid, mini_openid)` 找粉丝；找不到就是「未关联」，不建档、`appCodes` 为空。
+别假设两边 openid 能直接对上，也别再为小程序用户建表。
 
 ### 小程序凭证在库里，不在环境变量
 

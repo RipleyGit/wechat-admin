@@ -9,8 +9,8 @@ import java.util.Map;
 /**
  * 小程序用户登录与身份，基于 wx_user（服务号粉丝）+ sys_client_user_auth（应用授权）。
  *
- * 替代原来的 wx_mini_user：身份和资料以 wx_user 为准（靠 wx_user.mini_openid
- * 定位），能用哪些应用由 sys_client_user_auth 决定。登录不再建档。
+ * 身份和资料以 wx_user 为准（靠 wx_user.mini_appid + mini_openid 定位），
+ * 能用哪些应用由 sys_client_user_auth 决定。登录不建档，没关联服务号的小程序用户在库里没有记录。
  *
  * 方案见 portal-wechat-app/docs/小程序用户应用授权重构方案.md。
  */
